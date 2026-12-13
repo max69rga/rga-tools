@@ -1,4 +1,4 @@
-# Compile RGA Tools sous Windows et publie la release GitHub.
+# Compile RGA Tools (Rust) sous Windows et publie la release GitHub.
 # - Push d'un tag vX.Y.Z  -> build + release avec les deux exe (proposée en mise à jour aux postes).
 # - Lancement manuel       -> build seul, exe disponibles en artefacts (test, rien n'est publié).
 name: Build & Release
@@ -18,33 +18,41 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
+      - name: Toolchain Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      - name: Dépendances
-        run: npm ci
+      - uses: Swatinem/rust-cache@v2
 
       - name: Lire la version
         id: ver
         shell: pwsh
         run: |
-          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           "version=$v" >> $env:GITHUB_OUTPUT
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
-            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version v$v de package.json"
+            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version v$v de Cargo.toml"
           }
 
       - name: Notes de version
-        run: node scripts/release-notes.js > notes.md
+        shell: pwsh
+        run: ./scripts/release-notes.ps1 | Out-File -Encoding utf8 notes.md
 
-      - name: Compilation (portable + installeur)
-        run: npm run dist
+      - name: Compilation
+        run: cargo build --release --locked
+
+      - name: Portable + installeur
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/rga-tools.exe "dist/RGA-Tools-$v-portable.exe"
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress; $env:PATH += ";${env:ProgramFiles(x86)}\NSIS" }
+          makensis /V2 "/DVERSION=$v" "/DEXE=..\target\release\rga-tools.exe" "/DOUT=..\dist\RGA-Tools-$v-setup.exe" installer/rga-tools.nsi
+          if ($LASTEXITCODE) { throw "makensis a échoué" }
 
       - name: Publier la release
         if: github.ref_type == 'tag'

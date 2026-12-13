@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/renderer/assets/logo-rga.png" alt="RGA Informatique" width="320" />
+  <img src="assets/logo-rga.png" alt="RGA Informatique" width="320" />
 </p>
 
 <h1 align="center">RGA Tools</h1>
@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-3.4.1-c31a24" />
+  <img alt="Version" src="https://img.shields.io/badge/version-4.0.0-c31a24" />
   <img alt="Plateforme" src="https://img.shields.io/badge/plateforme-Windows%2010%20%2F%2011-555" />
-  <img alt="Electron" src="https://img.shields.io/badge/Electron-33-47848f" />
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-natif-b7410e" />
   <a href="https://github.com/max69rga/rga-tools/actions/workflows/release.yml"><img alt="Build" src="https://github.com/max69rga/rga-tools/actions/workflows/release.yml/badge.svg" /></a>
 </p>
 
@@ -56,39 +56,52 @@ Chaque diagnostic produit, dans `Bureau\Diagnostics RGA` :
 
 ## Développement
 
-Prérequis : [Node.js](https://nodejs.org/) 20+ et Windows.
+Prérequis : Windows 10/11, [Rust](https://rustup.rs/) stable (toolchain MSVC) et les Build Tools Visual Studio (C++ et SDK Windows).
 
-```bash
-npm install          # dépendances
-npm start            # lancer l'application en mode développement
-npm run icons        # régénérer l'icône et les variantes du logo depuis src/renderer/assets/logo-rga.png
-npm run dist         # construire les .exe (portable + installeur) dans dist/
+```powershell
+cargo run                      # lancer l'application (debug, sans élévation)
+cargo build --release          # exe optimisé, demande les droits administrateur : target\release\rga-tools.exe
 ```
+
+Installeur local (facultatif, nécessite [NSIS](https://nsis.sourceforge.io/)) :
+
+```powershell
+makensis /DVERSION=4.0.0 installer\rga-tools.nsi
+```
+
+Outils de développement (builds debug uniquement) :
+
+- `rga-tools --selftest <gpu|cpu|events|config|quick|all> <dossier>` : exerce le moteur sans interface et écrit un rapport d'exemple ;
+- `RGA_SNAP=<dossier>` (+ `RGA_SNAP_PAGES=home,diag,…`, `RGA_SNAP_THEME=light`) : parcourt les pages et enregistre une capture PNG de chacune.
 
 ### Structure
 
 ```
 src/
-├─ main.js              Processus principal : fenêtre, IPC, actions système
-├─ preload.js           Pont sécurisé renderer ↔ main (contextIsolation)
-├─ lib/
-│  ├─ catalog.js        Logiciels, versions Office, outils, commandes réseau
-│  ├─ util.js           Commandes cmd / PowerShell, téléchargements
-│  ├─ sysinfo.js        Inventaire matériel et contrôles de santé (CIM / WMI)
-│  ├─ monitor.js        Capteurs temps réel (compteurs de performance)
-│  ├─ events.js         Journaux d'événements Windows + base de diagnostic
-│  ├─ updater.js        Mises à jour via les releases GitHub
-│  ├─ diag.js           Moteur de diagnostic : profils, tests, analyse, note
-│  ├─ stress-worker.js  Thread de charge CPU / test mémoire
-│  └─ report.js         Rapport HTML
-├─ gpu/                 Fenêtre du test 3D (WebGL2)
-├─ overlay/             Overlay températures / charge (toujours au premier plan)
-└─ renderer/            Interface (HTML / CSS / JS) et logos
+├─ main.rs          Point d'entrée : instance unique, test 3D (--gpu-test), fenêtre
+├─ catalog.rs       Logiciels, versions Office, outils, commandes réseau
+├─ util.rs          Commandes cmd / PowerShell, téléchargements, journal, progression
+├─ settings.rs      Paramètres (%APPDATA%\RGA Tools\settings.json, repris de la v3)
+├─ sysinfo.rs       Inventaire matériel et contrôles de santé (CIM / WMI)
+├─ monitor.rs       Capteurs temps réel (compteurs PDH natifs + LibreHardwareMonitor)
+├─ lhm.rs           LibreHardwareMonitor embarqué, extrait dans %LOCALAPPDATA%
+├─ stress.rs        Charge CPU multi-thread et test mémoire
+├─ gpu.rs           Test 3D (wgpu : Vulkan / DirectX 12) dans un processus séparé
+├─ events.rs        Journaux d'événements Windows + base de diagnostic
+├─ diag.rs          Moteur de diagnostic : profils, tests, analyse, note
+├─ report.rs        Rapport HTML autonome (+ QR code)
+├─ share.rs         Serveur local des rapports pour smartphone
+├─ updater.rs       Mises à jour via les releases GitHub
+├─ actions.rs       Installations, Office, réseau, WiFi, licences, réparations
+├─ overlay.rs       Overlay températures / charge (toujours au premier plan)
+├─ ps/              Scripts PowerShell embarqués
+└─ ui/              Interface egui : thème, composants, pages
+installer/          Script NSIS de l'installeur
 ```
 
 ### Mises à jour automatiques
 
-Au démarrage, RGA Tools interroge la dernière release du dépôt public indiqué par `updateRepo` dans `package.json`. Si une version plus récente existe, elle est proposée (barre de titre et **Paramètres → Mises à jour**) :
+Au démarrage, RGA Tools interroge la dernière release du dépôt public `max69rga/rga-tools` (modifiable via la variable d'environnement `RGA_UPDATE_REPO`). Si une version plus récente existe, elle est proposée (barre de titre et **Paramètres → Mises à jour**) :
 
 - **version installée** : téléchargement de `RGA-Tools-x.y.z-setup.exe`, installation silencieuse, relance automatique ;
 - **version portable** : téléchargement de `RGA-Tools-x.y.z-portable.exe`, remplacement de l'exe après fermeture, relance.
@@ -99,15 +112,15 @@ Le téléchargement est contrôlé (taille et empreinte SHA-256 fournies par Git
 
 Les exe sont compilés par **GitHub Actions** ([`.github/workflows/release.yml`](.github/workflows/release.yml)) : aucun outil n'est nécessaire en local à part Git.
 
-1. Mettre à jour `version` dans `package.json` et ajouter une entrée `## [x.y.z]` dans `CHANGELOG.md`.
-2. Commit, puis `npm run release` (ou `git tag vX.Y.Z && git push origin vX.Y.Z`).
+1. Mettre à jour `version` dans `Cargo.toml` et ajouter une entrée `## [x.y.z]` dans `CHANGELOG.md`.
+2. Commit, puis `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. GitHub Actions compile le portable et l'installeur, puis publie la release avec les notes du CHANGELOG. Les postes la reçoivent au démarrage suivant.
 
 Pour tester un build sans rien publier : onglet **Actions → Build & Release → Run workflow** ; les exe sont téléchargeables dans les artefacts de l'exécution.
 
 ## Températures
 
-Les températures sont lues par **LibreHardwareMonitorLib** (v0.9.6, licence MPL-2.0), embarquée dans `vendor/lhm` et copiée à côté de l'application (`resources/lhm`).
+Les températures sont lues par **LibreHardwareMonitorLib** (v0.9.6, licence MPL-2.0), embarquée dans l'exe depuis `vendor/lhm` et extraite au lancement dans `%LOCALAPPDATA%\RGA Tools\lhm`.
 
 - Carte graphique : sans prérequis (NVIDIA, AMD, Intel).
 - Processeur, VRM : droits administrateur (toujours le cas avec les exe) **et** pilote **PawnIO** installé sur le PC. RGA Tools affiche son statut et propose son installeur officiel dans **Paramètres**.
@@ -122,7 +135,8 @@ En cas de quarantaine : restaurer le fichier et l'exclure, puis signaler le faux
 
 ## Notes
 
-- Le score GPU provient d'un test WebGL maison : il sert à comparer un même PC dans le temps (détection de bridage thermique), pas à se comparer à d'autres benchmarks.
+- Le score GPU provient d'un test 3D maison (wgpu) : il sert à comparer un même PC dans le temps (détection de bridage thermique), pas à se comparer à d'autres benchmarks.
+- Depuis la version 4.0 (moteur Rust), les scores CPU et GPU ne sont pas comparables à ceux des rapports 3.x.
 
 ---
 
