@@ -2,6 +2,24 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [4.0.0] — 2026-12-14
+
+### Modifié
+- **Application entièrement réécrite en Rust** (interface native egui, plus d'Electron) : un seul exe d'environ 28 Mo (capteurs LibreHardwareMonitor inclus), démarrage quasi instantané. Toutes les fonctions de la 3.4.6 sont reprises à l'identique : diagnostic et rapport HTML (avec QR code), monitoring et overlay, configuration, journaux Windows, outils, logiciels, Office, extensions, nettoyage, réseau & comptes, optimisation, licences, paramètres et mises à jour.
+- Compteurs système lus directement par l'API Windows (PDH) ; températures toujours via LibreHardwareMonitor et PawnIO.
+- **Test 3D** en wgpu (Vulkan / DirectX 12) dans un processus séparé : un plantage du pilote graphique reste détecté sans fermer RGA Tools.
+- Les paramètres de la 3.x sont conservés. La mise à jour depuis la 3.4.6 se fait comme d'habitude : l'installeur supprime l'ancienne version Electron puis installe la nouvelle au même endroit.
+- **Installation des logiciels fiabilisée** : chaque installeur est suivi jusqu'à la fin de tous ses sous-processus, l'installation attend que Windows Installer soit libre, et le résultat est vérifié dans les applications installées (second essai sinon). Téléchargements contrôlés (taille, signature, 3 tentatives) et faits 3 par 3 pendant les installations.
+- Chaque carte de l'onglet Logiciels affiche l'état réel du PC (« Déjà installé · version » ou « Non installé »), puis le résultat de l'installation.
+- WinRAR (en français), VLC et OnlyOffice s'installent toujours dans leur dernière version ; OnlyOffice est installé sans aucune fenêtre.
+- Ergonomie : barre d'action fixe dans Logiciels et Réseau, lectures en arrière-plan qui ne bloquent plus les autres actions, raccourcis clavier (Ctrl+1…0, Ctrl+Tab, F5, Ctrl+J), listés dans Paramètres.
+
+### Ajouté
+- Onglet Extensions : page de recherche RGA Informatique (ouvrir la page ou copier le lien).
+
+### À noter
+- Les scores CPU et GPU des rapports 4.x ne sont pas comparables à ceux des rapports 3.x (moteurs de test différents).
+
 ## [3.4.6] — 2026-11-26
 
 ### Corrigé

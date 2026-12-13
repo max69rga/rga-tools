@@ -1,10 +1,6 @@
-# Dépendances et sorties de build
-node_modules/
+# Sorties de build
+/target/
 dist/
-
-# Icônes intermédiaires (régénérées par `npm run icons`)
-build/icon-*.png
-build/icon.svg
 
 # Divers
 *.log
@@ -15,7 +11,6 @@ Thumbs.db
 
 # Jeton de mise à jour (secret, jamais versionné)
 .update-token
-src/lib/update-token.json
 
 # Réglages locaux Claude Code
 .claude/settings.local.json
