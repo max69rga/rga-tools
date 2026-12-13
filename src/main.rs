@@ -7,6 +7,7 @@ mod catalog;
 mod diag;
 mod events;
 mod gpu;
+mod install;
 mod lhm;
 mod monitor;
 mod overlay;
@@ -86,6 +87,19 @@ fn selftest(what: &str, out: Option<String>) {
     let out = std::path::PathBuf::from(out.unwrap_or_else(|| ".".into()));
     let all = what == "all";
     lhm::extract();
+    if let Some(id) = what.strip_prefix("install:") {
+        println!("[install] administrateur : {}", util::is_admin());
+        let t = Instant::now();
+        let res = install::install_all(&[(id.to_string(), false)]);
+        for (p, o) in &res {
+            println!("[install] {} -> {:?} en {:.0}s", p.name, o, t.elapsed().as_secs_f32());
+        }
+        let found = catalog::PROGRAMS.iter().find(|p| p.id == id).and_then(install::installed);
+        println!("[install] vérification registre : {found:?}");
+    }
+    if what == "soft" {
+        install::selftest(&out);
+    }
     if all || what == "update" {
         let c = updater::check();
         println!("[update] disponible={} version={} asset={:?} erreur={:?}", c.available, c.version, c.asset.as_ref().map(|a| &a.name), c.error);

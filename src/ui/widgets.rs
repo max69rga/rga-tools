@@ -364,22 +364,38 @@ pub fn section(ui: &mut Ui, title: &str, count: Option<String>) {
 }
 
 /// En-tête de page : titre + sous-titre à gauche, actions à droite (ajoutées de droite à gauche).
+/// Infobulle des boutons désactivés pendant une action.
+pub const BUSY_TIP: &str = "Une action est en cours : patientez ou suivez-la dans le journal, en bas de la fenêtre.";
+
 pub fn page_head(ui: &mut Ui, title: &str, sub: &str, actions: impl FnOnce(&mut Ui)) {
     let pal = p();
     let w = ui.available_width();
-    ui.horizontal(|ui| {
-        let left_w = (w * 0.55).max(320.0).min(w);
+    // Largeur des boutons mesurée à l'image précédente : le texte ne passe jamais dessous.
+    let aid = ui.scope_id().with(("page-head-actions", title));
+    let act_w: f32 = ui.data(|d| d.get_temp(aid)).unwrap_or(0.0);
+    let gap = if act_w > 0.0 { 24.0 } else { 0.0 };
+    let left_w = (w - act_w - gap).clamp(240.0_f32.min(w), w);
+    ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(left_w);
             ui.label(RichText::new(title).font(theme::bold(25.0)).color(pal.text));
             if !sub.is_empty() {
                 ui.add_space(-2.0);
                 ui.add(egui::Label::new(RichText::new(sub).color(pal.muted).size(14.0)).wrap());
             }
         });
-        ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
+        let r = ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.add_space(0.0);
             ui.spacing_mut().item_spacing.x = 8.0;
+            let x0 = ui.cursor().right();
             actions(ui);
+            x0 - ui.min_rect().left()
         });
+        let used = r.inner.max(0.0);
+        if (used - act_w).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(aid, used));
+            ui.ctx().request_repaint();
+        }
     });
     ui.add_space(14.0);
 }
@@ -423,6 +439,24 @@ pub fn empty(ui: &mut Ui, text: &str) {
 
 pub fn empty_card(ui: &mut Ui, text: &str) {
     card(ui, |ui| empty(ui, text));
+}
+
+/// Comme `status_text`, avec une couleur pour le texte par défaut. Renvoie la réponse du libellé.
+pub fn status_text_c(ui: &mut Ui, scope: &str, default: &str, default_color: Color32) -> Response {
+    let st = crate::util::BUS.lock().unwrap().status.get(scope).cloned();
+    let (text, col) = match st {
+        Some(s) => (
+            s.text,
+            match s.level {
+                crate::util::Level::Success => OK,
+                crate::util::Level::Warn => WARN,
+                crate::util::Level::Error => ERR,
+                _ => p().muted,
+            },
+        ),
+        None => (default.to_string(), default_color),
+    };
+    ui.label(RichText::new(text).size(12.0).color(col))
 }
 
 pub fn status_text(ui: &mut Ui, scope: &str, default: &str) {
@@ -494,8 +528,14 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
 
 /// Case à cocher ronde-carrée de l'ancienne interface.
 pub fn check_mark(ui: &mut Ui, on: bool) {
+    check_mark_h(ui, on, 20.0);
+}
+
+/// Case à cocher centrée verticalement dans une zone de hauteur `h` (lignes de liste sur deux niveaux).
+pub fn check_mark_h(ui: &mut Ui, on: bool, h: f32) {
     let pal = p();
-    let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    let (zone, _) = ui.allocate_exact_size(vec2(20.0, h.max(20.0)), Sense::hover());
+    let rect = Rect::from_center_size(zone.center(), vec2(20.0, 20.0));
     if on {
         ui.painter().rect_filled(rect, 6, RED);
         icon_w("check", 12.0, Color32::WHITE, 3.0).paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
@@ -568,7 +608,6 @@ pub fn paint_bar(ui: &Ui, rect: Rect, pct: Option<f32>, bg: Color32) {
 pub fn mini_bar(ui: &mut Ui, scope: &str) {
     let pr = crate::util::BUS.lock().unwrap().progress.get(scope).cloned();
     let pal = p();
-    ui.add_space(8.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
     if let Some(pr) = pr {
         let age = pr.at.elapsed().as_secs_f32();

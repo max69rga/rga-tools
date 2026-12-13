@@ -10,36 +10,38 @@ pub struct Program {
     pub args: &'static str,
     pub msi: bool,
     pub uninstall_guid: Option<&'static str>,
+    /// Nom affiché dans « Applications installées » (expression régulière) : sert à vérifier l'installation.
+    pub detect: &'static str,
 }
 
 pub const PROGRAMS: &[Program] = &[
     Program { id: "winrar", name: "WinRAR", group: "essentiels", desc: "Archiveur RAR / ZIP / 7z",
-        x64: "https://www.rarlab.com/rar/winrar-x64-701.exe", x86: "https://www.rarlab.com/rar/wrar701.exe", args: "/S", msi: false, uninstall_guid: None },
+        x64: "https://www.rarlab.com/rar/winrar-x64-701.exe", x86: "https://www.rarlab.com/rar/wrar701.exe", args: "/S", msi: false, detect: r"^WinRAR", uninstall_guid: None },
     Program { id: "vlc", name: "VLC", group: "essentiels", desc: "Lecteur multimédia universel",
         x64: "https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.23-win64.exe",
-        x86: "https://download.videolan.org/pub/videolan/vlc/last/win32/vlc-3.0.23-win32.exe", args: "/S", msi: false, uninstall_guid: None },
+        x86: "https://download.videolan.org/pub/videolan/vlc/last/win32/vlc-3.0.23-win32.exe", args: "/S", msi: false, detect: r"^VLC media player", uninstall_guid: None },
     Program { id: "onlyoffice", name: "OnlyOffice", group: "essentiels", desc: "Suite bureautique gratuite",
-        x64: "https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v9.3.1/DesktopEditors_x64.exe",
-        x86: "https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v9.3.1/DesktopEditors_x86.exe", args: "/SILENT /NORESTART", msi: false, uninstall_guid: None },
+        x64: "https://github.com/ONLYOFFICE/DesktopEditors/releases/latest/download/DesktopEditors_x64.exe",
+        x86: "https://github.com/ONLYOFFICE/DesktopEditors/releases/latest/download/DesktopEditors_x86.exe", args: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", msi: false, detect: r"(?i)^ONLYOFFICE", uninstall_guid: None },
     Program { id: "chrome", name: "Google Chrome", group: "essentiels", desc: "Navigateur (MSI entreprise)",
         x64: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
-        x86: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise.msi", args: "/qn /norestart ALLUSERS=1", msi: true, uninstall_guid: None },
+        x86: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise.msi", args: "/qn /norestart ALLUSERS=1", msi: true, detect: r"^Google Chrome$", uninstall_guid: None },
     Program { id: "anydesk", name: "AnyDesk", group: "essentiels", desc: "Prise en main à distance",
         x64: "https://download.anydesk.com/AnyDesk.exe", x86: "https://download.anydesk.com/AnyDesk.exe",
-        args: "--install \"C:\\Program Files (x86)\\AnyDesk\" --start-with-win --create-shortcuts --create-desktop-icon --silent", msi: false, uninstall_guid: None },
+        args: "--install \"C:\\Program Files (x86)\\AnyDesk\" --start-with-win --create-shortcuts --create-desktop-icon --silent", msi: false, detect: r"^AnyDesk", uninstall_guid: None },
     Program { id: "reader", name: "Adobe Reader DC", group: "essentiels", desc: "Lecteur PDF (FR)",
         x64: "https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2500121288/AcroRdrDCx642500121288_fr_FR.exe",
         x86: "https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2500121288/AcroRdrDC2500121288_fr_FR.exe",
-        args: "/sAll /rs /msi EULA_ACCEPT=YES", msi: false, uninstall_guid: Some("{AC76BA86-7AD7-1033-7B44-AC0F074E4100}") },
+        args: "/sAll /rs /msi EULA_ACCEPT=YES", msi: false, detect: r"^Adobe Acrobat", uninstall_guid: Some("{AC76BA86-7AD7-1033-7B44-AC0F074E4100}") },
     Program { id: "firefox", name: "Mozilla Firefox", group: "option", desc: "Navigateur open source (FR)",
         x64: "https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=fr",
-        x86: "https://download.mozilla.org/?product=firefox-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, uninstall_guid: None },
+        x86: "https://download.mozilla.org/?product=firefox-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, detect: r"^Mozilla Firefox", uninstall_guid: None },
     Program { id: "thunderbird", name: "Thunderbird", group: "option", desc: "Client de messagerie (FR)",
         x64: "https://download.mozilla.org/?product=thunderbird-latest-ssl&os=win64&lang=fr",
-        x86: "https://download.mozilla.org/?product=thunderbird-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, uninstall_guid: None },
+        x86: "https://download.mozilla.org/?product=thunderbird-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, detect: r"^Mozilla Thunderbird", uninstall_guid: None },
     Program { id: "openshell", name: "Open Shell", group: "option", desc: "Menu Démarrer classique",
         x64: "https://github.com/Open-Shell/Open-Shell-Menu/releases/download/v4.4.191/OpenShellSetup_4_4_191.exe",
-        x86: "https://github.com/Open-Shell/Open-Shell-Menu/releases/download/v4.4.191/OpenShellSetup_4_4_191.exe", args: "/quiet /norestart", msi: false, uninstall_guid: None },
+        x86: "https://github.com/Open-Shell/Open-Shell-Menu/releases/download/v4.4.191/OpenShellSetup_4_4_191.exe", args: "/quiet /norestart", msi: false, detect: r"^Open-Shell", uninstall_guid: None },
 ];
 
 /// Couleur de marque et initiales des tuiles logiciels.
@@ -78,6 +80,9 @@ pub const ODT_URL: &str = "https://download.microsoft.com/download/2/7/A/27AF1BE
 pub const OFFSCRUB_URL: &str = "https://aka.ms/SaraSetup";
 
 pub const OFFICE_LANGS: &[(&str, &str)] = &[("fr-fr", "Français"), ("en-us", "English"), ("de-de", "Deutsch"), ("es-es", "Español"), ("it-it", "Italiano")];
+
+/// Page de recherche RGA Informatique (proposée comme page d'accueil / de recherche des navigateurs).
+pub const RGA_SEARCH_URL: &str = "https://rgainformatique.com/recherche.html";
 
 pub struct Extension {
     pub id: &'static str,

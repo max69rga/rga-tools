@@ -7,7 +7,7 @@ mod pages2;
 pub mod theme;
 pub mod widgets;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -83,6 +83,9 @@ const NAV: &[Nav] = &[
 /// Résultats renvoyés par les tâches de fond.
 pub enum Msg {
     Idle,
+    /// Fin d'une lecture en arrière-plan (clé de `App::read`).
+    Done(&'static str),
+    SoftState(HashMap<&'static str, crate::install::Found>),
     Toast(String, Level),
     Config(Value, Value),
     Events(Option<Analysis>),
@@ -160,7 +163,7 @@ pub struct App {
     pub page: Page,
     pub sys: SysInfo,
     pub settings: Settings,
-    pub busy: bool,
+    pub busy: u32,
     pub console_open: bool,
     toasts: Vec<Toast>,
     pub confirm: Option<Confirm>,
@@ -179,6 +182,8 @@ pub struct App {
     pub ev: EvUi,
     // Logiciels / Office / réseau
     pub soft: HashSet<&'static str>,
+    /// Logiciels du catalogue déjà présents sur le PC (nom affiché, version), lus dans le registre.
+    pub soft_state: Option<HashMap<&'static str, crate::install::Found>>,
     pub arch_x86: HashSet<&'static str>,
     pub office: Option<&'static str>,
     pub office_x86: bool,
@@ -200,6 +205,10 @@ pub struct App {
     pub upd_error: String,
     pub upd_flash: Option<Instant>,
     scroll_top: bool,
+    /// Lectures en cours (configuration, journaux, test réseau…) : elles ne bloquent pas les autres boutons.
+    pub reading: HashSet<&'static str>,
+    /// F5 : demande d'actualisation de la page affichée.
+    pub kbd_refresh: bool,
     snap: Option<Snap>,
     seen_logs: u64,
 }
@@ -223,7 +232,9 @@ impl App {
             rx,
             page: Page::Home,
             sys,
-            busy: false,
+            busy: 0,
+            reading: HashSet::new(),
+            kbd_refresh: false,
             console_open: false,
             toasts: vec![],
             confirm: None,
@@ -237,6 +248,7 @@ impl App {
             config_loading: false,
             ev: EvUi { days: 7, levels: [true; 3], logs: [true; 3], res: None, loading: false, open: HashSet::new(), q: String::new(), show_all: false },
             soft,
+            soft_state: None,
             arch_x86: HashSet::new(),
             office: None,
             office_x86: false,
@@ -311,13 +323,37 @@ impl App {
 
     /// Tâche de fond qui désactive les boutons d'action pendant son exécution.
     pub fn job(&mut self, f: impl FnOnce(&Sender<Msg>) + Send + 'static) {
-        self.busy = true;
+        self.busy += 1;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             f(&tx);
             let _ = tx.send(Msg::Idle);
             util::repaint();
         });
+    }
+
+    /// Lecture en arrière-plan (sans effet sur le système) : n'empêche pas les autres actions.
+    pub fn read(&mut self, key: &'static str, f: impl FnOnce(&Sender<Msg>) + Send + 'static) {
+        if !self.reading.insert(key) {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            f(&tx);
+            let _ = tx.send(Msg::Done(key));
+            util::repaint();
+        });
+    }
+
+    /// Relit les logiciels installés (registre, quelques millisecondes).
+    pub fn refresh_soft_state(&mut self) {
+        self.read("soft-state", |tx| {
+            let _ = tx.send(Msg::SoftState(crate::install::installed_map()));
+        });
+    }
+
+    pub fn reading(&self, key: &str) -> bool {
+        self.reading.contains(key)
     }
 
     pub fn show_console(&mut self) {
@@ -342,6 +378,9 @@ impl App {
         if page == Page::Config && self.config.is_none() && !self.config_loading {
             self.load_config();
         }
+        if page == Page::Soft {
+            self.refresh_soft_state();
+        }
         if page == Page::Diag || page == Page::Home {
             self.reports = crate::report::list();
         }
@@ -358,7 +397,7 @@ impl App {
 
     pub fn load_config(&mut self) {
         self.config_loading = true;
-        self.job(|tx| {
+        self.read("config", |tx| {
             util::info("Lecture de la configuration du PC…");
             let (a, b) = std::thread::scope(|s| {
                 let h = s.spawn(crate::sysinfo::get_health);
@@ -373,7 +412,11 @@ impl App {
     fn handle(&mut self, m: Msg) {
         match m {
             Msg::Idle => {
-                self.busy = false;
+                self.busy = self.busy.saturating_sub(1);
+            }
+            Msg::SoftState(m) => self.soft_state = Some(m),
+            Msg::Done(k) => {
+                self.reading.remove(k);
             }
             Msg::Toast(t, l) => self.toast(t, l),
             Msg::Config(i, h) => {
@@ -713,7 +756,9 @@ impl App {
                                 }
                                 Nav::Item(pg, label, ic) => {
                                     let running = *pg == Page::Diag && self.diag.as_ref().is_some_and(|d| d.running);
-                                    if nav_item(ui, *label, ic, self.page == *pg, running).clicked() {
+                                    let k = NAV.iter().filter_map(|n| if let Nav::Item(p, ..) = n { Some(*p) } else { None }).position(|p| p == *pg).unwrap_or(0);
+                                    let tip = if k < 9 { format!("Ctrl+{}", k + 1) } else if k == 9 { "Ctrl+0".into() } else { "Ctrl+Tab : page suivante".into() };
+                                    if nav_item(ui, *label, ic, self.page == *pg, running).on_hover_text(tip).clicked() {
                                         self.go(*pg);
                                     }
                                 }
@@ -741,7 +786,7 @@ impl App {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(10.0);
                     let label_w = 70.0 + count.to_string().len() as f32 * 7.0 + 16.0;
-                    if w::flat_button(ui, Some("chevron"), "Journal", vec2(label_w + 20.0, 32.0), pal.muted, pal.surface).on_hover_text("Afficher / masquer le journal").clicked() {
+                    if w::flat_button(ui, Some("chevron"), "Journal", vec2(label_w + 20.0, 32.0), pal.muted, pal.surface).on_hover_text("Afficher / masquer le journal (Ctrl+J)").clicked() {
                         self.console_open = !self.console_open;
                     }
                     // compteur
@@ -928,7 +973,7 @@ impl eframe::App for App {
         if n != self.seen_logs {
             self.seen_logs = n;
         }
-        if self.diag.as_ref().is_some_and(|d| d.running) || self.page == Page::Monitor || self.busy {
+        if self.diag.as_ref().is_some_and(|d| d.running) || self.page == Page::Monitor || self.busy > 0 || !self.reading.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
     }
@@ -936,11 +981,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::overlay::ui(&ctx, Some(egui::ImageSource::Bytes { uri: "bytes://icon.png".into(), bytes: w::ICON_PNG.into() }));
+        self.shortcuts(&ctx);
         self.top_bar(ui);
         self.sidebar(ui);
         self.console(ui);
         let pal = p();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.bg)).show(ui, |ui| {
+            self.action_bar(ui);
             let mut sa = egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt(("page", self.page as u8));
             if self.scroll_top {
                 sa = sa.vertical_scroll_offset(0.0);
@@ -964,6 +1011,107 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Raccourcis clavier : Ctrl+1…9/0 et Ctrl+Tab (pages), F5 (actualiser), Ctrl+J et Échap (journal).
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        if self.confirm.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                if let Some(c) = self.confirm.take() {
+                    self.act(c.on_ok, ctx);
+                }
+            }
+            return;
+        }
+        let pages: Vec<Page> = NAV.iter().filter_map(|n| if let Nav::Item(p, ..) = n { Some(*p) } else { None }).collect();
+        let digits = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0];
+        let mut target = None;
+        ctx.input_mut(|i| {
+            for (k, key) in digits.iter().enumerate() {
+                if i.consume_key(Modifiers::COMMAND, *key) {
+                    target = pages.get(k).copied();
+                }
+            }
+            let cur = pages.iter().position(|p| *p == self.page).unwrap_or(0);
+            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab) {
+                target = Some(pages[(cur + pages.len() - 1) % pages.len()]);
+            } else if i.consume_key(Modifiers::COMMAND, Key::Tab) {
+                target = Some(pages[(cur + 1) % pages.len()]);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::J) {
+                self.console_open = !self.console_open;
+            }
+            if self.console_open && i.consume_key(Modifiers::NONE, Key::Escape) {
+                self.console_open = false;
+            }
+            if i.consume_key(Modifiers::NONE, Key::F5) {
+                self.kbd_refresh = true;
+            }
+        });
+        if let Some(pg) = target {
+            self.go(pg);
+        }
+        if self.kbd_refresh {
+            match self.page {
+                Page::Config | Page::Events => {}
+                Page::Diag => {
+                    self.reports = crate::report::list();
+                    self.kbd_refresh = false;
+                }
+                _ => self.kbd_refresh = false,
+            }
+        }
+    }
+
+    /// Barre fixe en bas des pages à sélection multiple : l'action reste visible quand on fait défiler la liste.
+    fn action_bar(&mut self, ui: &mut Ui) {
+        let pal = p();
+        let (n, what, label, icon) = match self.page {
+            Page::Soft if !self.soft.is_empty() => (self.soft.len(), "logiciel(s) sélectionné(s)", format!("Installer ({})", self.soft.len()), "download"),
+            Page::Utils if self.utils_tab == 0 && !self.net.is_empty() => (self.net.len(), "commande(s) sélectionnée(s)", "Exécuter la sélection".to_string(), "play"),
+            _ => return,
+        };
+        let names: Vec<&str> = match self.page {
+            Page::Soft => crate::catalog::PROGRAMS.iter().filter(|p| self.soft.contains(p.id)).map(|p| p.name).collect(),
+            _ => crate::catalog::NET_FIXES.iter().filter(|f| self.net.contains(f.id)).map(|f| f.cmd).collect(),
+        };
+        let busy = self.busy > 0;
+        let (mut go, mut clear) = (false, false);
+        egui::Panel::bottom("action-bar")
+            .exact_size(58.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(pal.surface).inner_margin(Margin::symmetric(34, 0)))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal.border));
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.label(RichText::new(n.to_string()).font(theme::bold(16.0)).color(theme::accent()));
+                    ui.label(RichText::new(what).font(theme::semibold(13.5)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled_ui(!busy, |ui| w::primary(ui, icon, &label)).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
+                            go = true;
+                        }
+                        if w::ghost(ui, "", "Tout désélectionner").clicked() {
+                            clear = true;
+                        }
+                        ui.add(egui::Label::new(RichText::new(names.join(" · ")).size(12.5).color(pal.muted)).truncate());
+                    });
+                });
+            });
+        if clear {
+            match self.page {
+                Page::Soft => self.soft.clear(),
+                _ => self.net.clear(),
+            }
+        }
+        if go {
+            match self.page {
+                Page::Soft => self.soft_install_selected(),
+                _ => self.net_run_selected(),
+            }
+        }
+    }
+
     fn page_ui(&mut self, ui: &mut Ui) {
         match self.page {
             Page::Home => self.page_home(ui),

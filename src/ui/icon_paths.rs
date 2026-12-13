@@ -20,6 +20,7 @@ pub fn path(name: &str) -> &'static str {
         "stop" => r##"<rect x="5" y="5" width="14" height="14" rx="2"/>"##,
         "trash" => r##"<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>"##,
         "eye" => r##"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>"##,
+        "search" => r##"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"##,
         "copy" => r##"<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>"##,
         "upload" => r##"<path d="M12 21V9M7 14l5-5 5 5M4 3h16"/>"##,
         "refresh" => r##"<path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/>"##,

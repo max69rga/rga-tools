@@ -197,11 +197,12 @@ impl App {
             ui.spacing_mut().item_spacing.x = 12.0;
             let bw = 250.0;
             let iw = (ui.available_width() - bw).max(260.0);
-            w::input(ui, &mut self.diag_note, "Description du problème (facultatif) — ex. : écran noir en jeu, PC lent…", false, iw);
+            let note = w::input(ui, &mut self.diag_note, "Description du problème (facultatif) — ex. : écran noir en jeu, PC lent…", false, iw);
+            let enter = note.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if self.diag_note.chars().count() > 300 {
                 self.diag_note = self.diag_note.chars().take(300).collect();
             }
-            if w::button(ui, Kind::Primary, Size::Lg, Some("play"), "Lancer le diagnostic").clicked() {
+            if w::button(ui, Kind::Primary, Size::Lg, Some("play"), "Lancer le diagnostic").on_hover_text("Entrée depuis le champ de description").clicked() || enter {
                 self.start_diag();
             }
         });
@@ -468,7 +469,7 @@ impl App {
         let mut toggle = false;
         let mut toggle_ov = false;
         let mut hw = false;
-        let busy = self.busy;
+        let busy = self.busy > 0;
         w::page_head(ui, "Monitoring", "Charge, fréquences et débits en temps réel (rafraîchi chaque seconde, 2 dernières minutes affichées).", |ui| {
             if w::button(ui, if on { Kind::Danger } else { Kind::Primary }, Size::Md, Some(if on { "stop" } else { "play" }), if on { "Arrêter" } else { "Démarrer" }).clicked() {
                 toggle = true;
@@ -476,7 +477,7 @@ impl App {
             if w::ghost(ui, "monitor", if ov { "Masquer l’overlay" } else { "Afficher l’overlay" }).clicked() {
                 toggle_ov = true;
             }
-            if pawn_missing && ui.add_enabled_ui(!busy, |ui| w::ghost(ui, "temp", "Installer le pilote de capteurs")).inner.clicked() {
+            if pawn_missing && ui.add_enabled_ui(!busy, |ui| w::ghost(ui, "temp", "Installer le pilote de capteurs")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                 hw = true;
             }
         });
@@ -612,8 +613,8 @@ impl App {
     // ════════════════════ CONFIGURATION ════════════════════
     pub(super) fn page_config(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
-        let mut refresh = false;
+        let busy = self.busy > 0 || self.config_loading;
+        let mut refresh = std::mem::take(&mut self.kbd_refresh);
         let mut export = false;
         let sub = match &self.config {
             Some((i, _)) => format!("{} {} · {}", js(jp(i, "system.maker")), js(jp(i, "system.model")), js(jp(i, "host"))),
@@ -816,14 +817,14 @@ impl App {
     // ════════════════════ JOURNAUX WINDOWS ════════════════════
     pub(super) fn page_events(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
+        let busy = self.ev.loading;
         let has = self.ev.res.is_some();
-        let (mut go, mut export) = (false, false);
+        let (mut go, mut export) = (std::mem::take(&mut self.kbd_refresh) && !busy, false);
         w::page_head(ui, "Journaux Windows", "Lit les journaux d'événements de Windows et explique les erreurs connues, avec la marche à suivre.", |ui| {
-            if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "scan", "Analyser")).inner.clicked() {
+            if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "scan", "Analyser")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                 go = true;
             }
-            if ui.add_enabled_ui(has, |ui| w::ghost(ui, "download", "Exporter (.csv)")).inner.clicked() {
+            if ui.add_enabled_ui(has, |ui| w::ghost(ui, "download", "Exporter (.csv)")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                 export = true;
             }
             if w::ghost(ui, "external", "Observateur d'événements").clicked() {
@@ -875,7 +876,7 @@ impl App {
                 self.ev.loading = true;
                 self.ev.open.clear();
                 let days = self.ev.days;
-                self.job(move |tx| {
+                self.read("events", move |tx| {
                     let r = crate::actions::events_analyze(days, levels, logs);
                     let _ = tx.send(Msg::Events(Some(r)));
                 });

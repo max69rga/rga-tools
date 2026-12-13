@@ -73,37 +73,15 @@ impl App {
     // ════════════════════ LOGICIELS ════════════════════
     pub(super) fn page_soft(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
         let n = self.soft.len();
-        let (mut ess, mut none, mut go) = (false, false, false);
-        w::page_head(ui, "Logiciels", "Téléchargement depuis les sites officiels et installation silencieuse, sans aucune intervention.", |ui| {
-            if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "download", &format!("Installer ({n})"))).inner.clicked() {
-                go = true;
-            }
-            if w::ghost(ui, "", "Tout désélectionner").clicked() {
-                none = true;
-            }
-            if w::ghost(ui, "", "Essentiels").clicked() {
+        let mut ess = false;
+        w::page_head(ui, "Logiciels", "Téléchargement depuis les sites officiels et installation silencieuse, sans aucune intervention. Cliquez sur une carte pour la sélectionner.", |ui| {
+            if n == 0 && w::ghost(ui, "check", "Sélectionner les essentiels").clicked() {
                 ess = true;
             }
         });
         if ess {
             self.soft.extend(catalog::PROGRAMS.iter().filter(|p| p.group == "essentiels").map(|p| p.id));
-        }
-        if none {
-            self.soft.clear();
-        }
-        if go {
-            if self.soft.is_empty() {
-                self.toast("Sélectionnez au moins un logiciel.", Level::Warn);
-            } else {
-                let items: Vec<(String, bool)> = catalog::PROGRAMS.iter().filter(|p| self.soft.contains(p.id)).map(|p| (p.id.to_string(), self.arch_x86.contains(p.id))).collect();
-                self.show_console();
-                self.job(move |tx| {
-                    let ok = actions::soft_install(&items);
-                    let _ = tx.send(Msg::Toast(format!("{ok}/{} logiciel(s) installé(s).", items.len()), if ok == items.len() { Level::Success } else { Level::Warn }));
-                });
-            }
         }
         for (group, title) in [("essentiels", "Essentiels"), ("option", "En option")] {
             let progs: Vec<&catalog::Program> = catalog::PROGRAMS.iter().filter(|p| p.group == group).collect();
@@ -126,7 +104,20 @@ impl App {
                     ui.horizontal(|ui| {
                         let scope = format!("soft:{}", pr.id);
                         ui.allocate_ui_with_layout(vec2(ui.available_width() - 100.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
-                            w::status_text(ui, &scope, if pr.msi { "Paquet MSI" } else { "Installeur silencieux" });
+                            // État de la session d'installation en cours, sinon état réel du PC.
+                            let st = self.soft_state.as_ref().map(|m| m.get(pr.id));
+                            match st {
+                                Some(Some(f)) => {
+                                    let v = if f.version.is_empty() { String::new() } else { format!(" · {}", f.version) };
+                                    w::status_text_c(ui, &scope, &format!("Déjà installé{v}"), theme::OK).on_hover_text(format!("Trouvé dans les applications installées : {}", f.name));
+                                }
+                                Some(None) => {
+                                    w::status_text(ui, &scope, "Non installé");
+                                }
+                                None => {
+                                    w::status_text(ui, &scope, "");
+                                }
+                            }
                         });
                         if pr.x64 != pr.x86 {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -156,10 +147,39 @@ impl App {
         }
     }
 
+    pub(super) fn soft_install_selected(&mut self) {
+        if self.soft.is_empty() {
+            self.toast("Sélectionnez au moins un logiciel.", Level::Warn);
+        } else {
+            let items: Vec<(String, bool)> = catalog::PROGRAMS.iter().filter(|p| self.soft.contains(p.id)).map(|p| (p.id.to_string(), self.arch_x86.contains(p.id))).collect();
+            self.show_console();
+            self.job(move |tx| {
+                let ok = actions::soft_install(&items);
+                let n = items.len();
+                let msg = if ok == n { format!("{ok}/{n} logiciel(s) installé(s) et vérifié(s).") } else { format!("{ok}/{n} logiciel(s) installé(s) — les autres sont marqués en rouge ou orange, détails dans le journal.") };
+                let _ = tx.send(Msg::Toast(msg, if ok == n { Level::Success } else { Level::Warn }));
+                let _ = tx.send(Msg::SoftState(crate::install::installed_map()));
+            });
+        }
+    }
+
+    pub(super) fn net_run_selected(&mut self) {
+        if self.net.is_empty() {
+            self.toast("Sélectionnez au moins une commande.", Level::Warn);
+        } else {
+            let ids: Vec<&'static str> = catalog::NET_FIXES.iter().filter(|f| self.net.contains(f.id)).map(|f| f.id).collect();
+            self.show_console();
+            self.job(move |tx| {
+                actions::net_fix(&ids);
+                let _ = tx.send(Msg::Toast("Corrections réseau appliquées.".into(), Level::Success));
+            });
+        }
+    }
+
     // ════════════════════ OFFICE ════════════════════
     pub(super) fn page_office(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
+        let busy = self.busy > 0;
         w::page_head(ui, "Microsoft Office", "Installation de Professional Plus via l'Office Deployment Tool officiel de Microsoft.", |_| {});
         w::section(ui, "Version", None);
         let mut pick = None;
@@ -210,7 +230,7 @@ impl App {
                 });
                 ui.vertical(|ui| {
                     ui.add_space(20.0);
-                    if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "download", "Installer Office")).inner.clicked() {
+                    if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "download", "Installer Office")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                         go = true;
                     }
                 });
@@ -266,7 +286,33 @@ impl App {
     // ════════════════════ EXTENSIONS ════════════════════
     pub(super) fn page_ext(&mut self, ui: &mut Ui) {
         let pal = p();
-        w::page_head(ui, "Extensions", "Ouvre directement la page d'Adblock Plus dans le navigateur concerné.", |_| {});
+        w::page_head(ui, "Extensions", "Ouvre directement la page d'Adblock Plus dans le navigateur concerné, et la page de recherche RGA Informatique.", |_| {});
+        w::section(ui, "Recherche RGA Informatique", None);
+        let mut copied = false;
+        w::list(ui, |ui| {
+            w::row(ui, true, false, |ui| {
+                w::tool_ic(ui, "search", 40.0);
+                w::row_text(
+                    ui,
+                    330.0,
+                    RichText::new("Page de recherche RGA Informatique").font(theme::semibold(14.0)),
+                    Some(RichText::new("rgainformatique.com/recherche.html — à définir comme page d'accueil du navigateur").size(12.5).color(pal.muted)),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if w::button(ui, Kind::Primary, Size::Sm, Some("external"), "Ouvrir la page").clicked() {
+                        util::open_url(catalog::RGA_SEARCH_URL);
+                    }
+                    if w::button(ui, Kind::Ghost, Size::Sm, Some("copy"), "Copier le lien").clicked() {
+                        ui.ctx().copy_text(catalog::RGA_SEARCH_URL.to_string());
+                        copied = true;
+                    }
+                });
+            });
+        });
+        if copied {
+            self.toast("Lien copié : collez-le dans les paramètres de page d'accueil du navigateur.", Level::Success);
+        }
+        w::section(ui, "Adblock Plus", None);
         w::list(ui, |ui| {
             for (i, x) in catalog::EXTENSIONS.iter().enumerate() {
                 w::row(ui, i == 0, false, |ui| {
@@ -317,7 +363,6 @@ impl App {
 
     fn tab_net(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
         let mut test = false;
         w::card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -326,7 +371,7 @@ impl App {
                 w::row_text(ui, 420.0, RichText::new("Test de connectivité").font(theme::semibold(14.5)), Some(RichText::new("Passerelle, accès Internet et résolution DNS.").size(12.5).color(pal.muted)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui.add_enabled_ui(!busy, |ui| w::ghost(ui, "play", "Tester")).inner.clicked() {
+                    if ui.add_enabled_ui(!self.reading("net-test"), |ui| w::ghost(ui, "play", if self.reading("net-test") { "Test en cours…" } else { "Tester" })).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                         test = true;
                     }
                     if let Some(t) = &self.net_test {
@@ -342,23 +387,18 @@ impl App {
         });
         if test {
             self.show_console();
-            self.job(|tx| {
+            self.read("net-test", |tx| {
                 let r = actions::net_test();
                 let _ = tx.send(Msg::NetTest(r));
             });
         }
         ui.add_space(12.0);
-        let (mut all, mut none, mut go) = (false, false, false);
+        let mut all = false;
         ui.horizontal(|ui| {
-            if w::button(ui, Kind::Ghost, Size::Sm, None, "Tout sélectionner").clicked() {
-                all = true;
-            }
-            if w::button(ui, Kind::Ghost, Size::Sm, None, "Tout désélectionner").clicked() {
-                none = true;
-            }
+            ui.label(RichText::new("Cochez les commandes à exécuter :").size(13.0).color(pal.muted));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "play", "Exécuter la sélection")).inner.clicked() {
-                    go = true;
+                if self.net.len() < catalog::NET_FIXES.len() && w::button(ui, Kind::Ghost, Size::Sm, Some("check"), "Tout sélectionner").clicked() {
+                    all = true;
                 }
             });
         });
@@ -366,17 +406,16 @@ impl App {
         if all {
             self.net.extend(catalog::NET_FIXES.iter().map(|f| f.id));
         }
-        if none {
-            self.net.clear();
-        }
         let mut toggle = None;
         w::list(ui, |ui| {
             for (i, f) in catalog::NET_FIXES.iter().enumerate() {
                 let resp = w::row(ui, i == 0, true, |ui| {
-                    w::check_mark(ui, self.net.contains(f.id));
+                    // Hauteur du bloc commande + description, connue d'avance pour aligner case et étiquettes.
+                    const ROW_H: f32 = 46.0;
+                    w::check_mark_h(ui, self.net.contains(f.id), ROW_H);
                     let right = if f.reboot { 200.0 } else { 90.0 };
                     let wd = (ui.available_width() - right).max(100.0);
-                    ui.allocate_ui_with_layout(vec2(wd, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(vec2(wd, ROW_H), Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         egui::Frame::new().fill(pal.bg).stroke(egui::Stroke::new(1.0, pal.border)).corner_radius(5).inner_margin(Margin::symmetric(7, 2)).show(ui, |ui| {
                             ui.label(RichText::new(f.cmd).font(egui::FontId::monospace(12.5)).color(pal.text));
@@ -398,18 +437,6 @@ impl App {
         if let Some(id) = toggle {
             if !self.net.remove(id) {
                 self.net.insert(id);
-            }
-        }
-        if go {
-            if self.net.is_empty() {
-                self.toast("Sélectionnez au moins une commande.", Level::Warn);
-            } else {
-                let ids: Vec<&'static str> = catalog::NET_FIXES.iter().filter(|f| self.net.contains(f.id)).map(|f| f.id).collect();
-                self.show_console();
-                self.job(move |tx| {
-                    actions::net_fix(&ids);
-                    let _ = tx.send(Msg::Toast("Corrections réseau appliquées.".into(), Level::Success));
-                });
             }
         }
         w::note(ui, true, |ui| {
@@ -536,7 +563,7 @@ impl App {
     // ════════════════════ OPTIMISATION ════════════════════
     pub(super) fn page_optim(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
+        let busy = self.busy > 0;
         w::page_head(ui, "Optimisation & réparation", "Nettoyage, réparation de Windows et réglages avancés.", |_| {});
         let cards: [(&str, &str, &str, &str, &str, &str, Kind); 5] = [
             ("restore", "restore", "Point de restauration", "Crée un point de restauration système avant toute modification importante.", "restore", "Créer", Kind::Ghost),
@@ -559,7 +586,7 @@ impl App {
                 });
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add_enabled_ui(!busy || id == "winutil", |ui| w::button(ui, kind, Size::Sm, Some(bic), btn)).inner.clicked() {
+                    if ui.add_enabled_ui(!busy || id == "winutil", |ui| w::button(ui, kind, Size::Sm, Some(bic), btn)).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                         run = Some(id);
                     }
                 });
@@ -596,10 +623,10 @@ impl App {
 
     // ════════════════════ LICENCES ════════════════════
     pub(super) fn page_lic(&mut self, ui: &mut Ui) {
-        let busy = self.busy;
+        let busy = self.busy > 0;
         let mut status = false;
         w::page_head(ui, "Licences", "Vérifiez l'état d'activation et installez les clés produit Windows et Office.", |ui| {
-            if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "refresh", "Vérifier le statut")).inner.clicked() {
+            if ui.add_enabled_ui(!self.reading("lic"), |ui| w::primary(ui, "refresh", if self.reading("lic") { "Vérification…" } else { "Vérifier le statut" })).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                 status = true;
             }
             if w::ghost(ui, "settings", "Paramètres d'activation").clicked() {
@@ -608,7 +635,7 @@ impl App {
         });
         if status {
             self.show_console();
-            self.job(|tx| {
+            self.read("lic", |tx| {
                 let _ = tx.send(Msg::Lic(actions::lic_status()));
             });
         }
@@ -631,7 +658,7 @@ impl App {
                     });
                     ui.vertical(|ui| {
                         ui.add_space(20.0);
-                        if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "key", "Activer")).inner.clicked() {
+                        if ui.add_enabled_ui(!busy, |ui| w::primary(ui, "key", "Activer")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                             if i == 0 {
                                 win = true;
                             } else {
@@ -673,7 +700,7 @@ impl App {
     // ════════════════════ PARAMÈTRES ════════════════════
     pub(super) fn page_settings(&mut self, ui: &mut Ui) {
         let pal = p();
-        let busy = self.busy;
+        let busy = self.busy > 0;
         w::page_head(ui, "Paramètres", "Préférences de RGA Tools.", |_| {});
         let mut changed = false;
         let mut theme_change: Option<bool> = None;
@@ -710,7 +737,7 @@ impl App {
                     });
                 });
             });
-            let mut sw_row = |ui: &mut Ui, ic: &str, title: &str, sub: &str, v: &mut bool| -> bool {
+            let sw_row = |ui: &mut Ui, ic: &str, title: &str, sub: &str, v: &mut bool| -> bool {
                 let mut ch = false;
                 w::row(ui, false, false, |ui| {
                     w::tool_ic(ui, ic, 40.0);
@@ -745,7 +772,7 @@ impl App {
                         w::tag(ui, "Installé", Tone::Ok);
                     }
                     Some(s) => {
-                        if ui.add_enabled_ui(!busy, |ui| w::button(ui, Kind::Primary, Size::Sm, Some("download"), "Installer")).inner.clicked() {
+                        if ui.add_enabled_ui(!busy, |ui| w::button(ui, Kind::Primary, Size::Sm, Some("download"), "Installer")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                             pawn = true;
                         }
                         w::tag(ui, if s == actions::PawnIo::Stopped { "Arrêté" } else { "Absent" }, Tone::Warn);
@@ -761,7 +788,7 @@ impl App {
                     Some(RichText::new("Enregistre la liste complète des capteurs détectés (processeur, pilote PawnIO, zones thermiques) dans un fichier texte. Utile quand une température n'apparaît pas.").size(12.5).color(pal.muted)),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add_enabled_ui(!busy, |ui| w::button(ui, Kind::Ghost, Size::Sm, Some("list"), "Créer le relevé")).inner.clicked() {
+                    if ui.add_enabled_ui(!self.reading("dump"), |ui| w::button(ui, Kind::Ghost, Size::Sm, Some("list"), if self.reading("dump") { "Relevé en cours…" } else { "Créer le relevé" })).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                         dump = true;
                     }
                 });
@@ -804,7 +831,7 @@ impl App {
             self.install_pawnio(true);
         }
         if dump {
-            self.job(|tx| {
+            self.read("dump", |tx| {
                 if actions::sensors_dump().is_some() {
                     let _ = tx.send(Msg::Toast("Relevé des capteurs enregistré dans Diagnostics RGA.".into(), Level::Success));
                 }
@@ -822,6 +849,25 @@ impl App {
         // Mises à jour
         w::section(ui, "Mises à jour", None);
         self.update_card(ui);
+
+        w::section(ui, "Raccourcis clavier", None);
+        w::list(ui, |ui| {
+            let keys: [(&str, &str); 6] = [
+                ("Ctrl+1 … Ctrl+9, Ctrl+0", "Aller aux dix premières pages du menu (dans l'ordre)"),
+                ("Ctrl+Tab / Ctrl+Maj+Tab", "Page suivante / précédente"),
+                ("F5", "Actualiser la configuration, relancer l'analyse des journaux ou recharger les rapports"),
+                ("Ctrl+J", "Afficher / masquer le journal"),
+                ("Échap", "Fermer le journal ou annuler une confirmation"),
+                ("Entrée", "Valider une confirmation ; lancer le diagnostic depuis le champ de description"),
+            ];
+            for (i, (k, d)) in keys.iter().enumerate() {
+                w::row(ui, i == 0, false, |ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(210.0, 22.0), egui::Sense::hover());
+                    ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, *k, egui::FontId::monospace(12.5), pal.text);
+                    ui.add(egui::Label::new(RichText::new(*d).size(13.0).color(pal.muted)).wrap());
+                });
+            }
+        });
 
         w::section(ui, "À propos", None);
         w::card(ui, |ui| {
@@ -913,7 +959,7 @@ impl App {
                                 dl = true;
                             }
                             let can = !matches!(self.upd, UpdState::Checking | UpdState::Downloading);
-                            if ui.add_enabled_ui(can, |ui| w::ghost(ui, "refresh", "Rechercher")).inner.clicked() {
+                            if ui.add_enabled_ui(can, |ui| w::ghost(ui, "refresh", "Rechercher")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
                                 check = true;
                             }
                         }

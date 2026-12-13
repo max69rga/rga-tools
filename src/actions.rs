@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 
-use crate::catalog::{self, Program, Tool, ToolKind};
+use crate::catalog::{self, Tool, ToolKind};
 use crate::util::{self, Level, log, progress, run, run_t, run_with, status};
 
 fn line_logger(prefix: &'static str) -> impl FnMut(&str) {
@@ -220,56 +220,10 @@ fn ensure_windows_update() {
     }
 }
 
-fn install_program(p: &Program, x86: bool) -> bool {
-    let arch = if x86 { "x86" } else { "x64" };
-    let url = if x86 { p.x86 } else { p.x64 };
-    let scope = format!("soft:{}", p.id);
-    let file = util::tmp_file(&format!("SilentInstall_{}_{arch}{}", p.name.split_whitespace().collect::<Vec<_>>().join("_"), if p.msi { ".msi" } else { ".exe" }));
-    status(&scope, "Téléchargement…", Level::Info);
-    log(format!("Téléchargement de {} ({arch})…", p.name), Level::Info);
-    if let Err(e) = util::download(url, &file, |pct| progress(&scope, pct, "")) {
-        log(format!("Erreur téléchargement {} : {e}", p.name), Level::Error);
-        status(&scope, "Échec du téléchargement", Level::Error);
-        return false;
-    }
-    if let Some(g) = p.uninstall_guid {
-        log(format!("Désinstallation de l'ancienne version de {}…", p.name), Level::Info);
-        run_t(&format!("msiexec /x {g} /qn /norestart"), 600);
-    }
-    status(&scope, "Installation…", Level::Info);
-    progress(&scope, -1, "");
-    log(format!("Installation silencieuse de {}…", p.name), Level::Info);
-    let f = file.display();
-    let cmd = if p.msi { format!("msiexec /i \"{f}\" {}", p.args) } else { format!("\"{f}\" {}", p.args) };
-    let r = run_t(&cmd, 1800);
-    util::safe_rm(&file);
-    progress(&scope, 100, "");
-    if [0, 3010, 1641].contains(&r.code) {
-        log(format!("{} installé avec succès.", p.name), Level::Success);
-        status(&scope, "Installé", Level::Success);
-        true
-    } else {
-        log(format!("{} — code retour : {}", p.name, r.code), Level::Warn);
-        status(&scope, &format!("Code retour {}", r.code), Level::Warn);
-        false
-    }
-}
-
-/// items : (id, x86)
+/// items : (id, x86). Renvoie le nombre de logiciels installés et vérifiés.
 pub fn soft_install(items: &[(String, bool)]) -> usize {
     ensure_windows_update();
-    let mut ok = 0;
-    let n = items.len();
-    for (i, (id, x86)) in items.iter().enumerate() {
-        let Some(p) = catalog::PROGRAMS.iter().find(|p| p.id == id) else { continue };
-        progress("global", (i * 100 / n.max(1)) as i32, &format!("{} ({}/{n})", p.name, i + 1));
-        if install_program(p, *x86) {
-            ok += 1;
-        }
-    }
-    progress("global", 100, "Terminé");
-    log(format!("Installations terminées : {ok}/{n} réussie(s)."), if ok == n { Level::Success } else { Level::Warn });
-    ok
+    crate::install::install_all(items).iter().filter(|(_, o)| o.ok()).count()
 }
 
 // ───────────────────────── Office ─────────────────────────
