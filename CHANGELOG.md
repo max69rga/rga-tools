@@ -2,7 +2,7 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [4.1.0] — 2026-12-14
 
 ### Ajouté
 - **Fiche d'intervention** (bouton « Démarrer une intervention » en haut, ou Ctrl+I) : client, n° de dossier, technicien. Chaque résultat d'action réalisé ensuite (installations, nettoyage, réparations, optimisations) et chaque diagnostic sont notés automatiquement. La fiche HTML imprimable (PDF) reprend le PC, les travaux, les diagnostics, les observations et deux cadres de signature. Elle est enregistrée à chaque changement et reprise si RGA Tools est fermé en cours de route.
