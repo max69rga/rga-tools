@@ -656,7 +656,7 @@ pub fn restore_point() -> bool {
     } else {
         let msg = if r.err.trim().is_empty() { r.out.trim() } else { r.err.trim() };
         let first = msg.lines().next().filter(|s| !s.is_empty()).unwrap_or("un seul point par 24 h est autorisé par défaut");
-        log(format!("Échec : {first}"), Level::Warn);
+        log(format!("Point de restauration non créé : {first}"), Level::Warn);
     }
     ok
 }
@@ -674,6 +674,7 @@ Clear-RecycleBin -Force -ErrorAction SilentlyContinue
     );
     let mb = r.as_ref().and_then(|v| util::jf(v)).unwrap_or(0.0) as i64;
     log(format!("{mb} Mo libérés (fichiers temporaires, cache Windows Update, corbeille)."), Level::Success);
+    crate::intervention::edit(|i| i.freed_mb += mb);
     mb
 }
 

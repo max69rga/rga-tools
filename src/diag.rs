@@ -875,3 +875,40 @@ fn run_inner(p: &Profile, opts: &Opts) -> Result<DiagResult, Cancelled> {
     log(format!("Diagnostic terminé — note {}/100.", r.score), Level::Success);
     Ok(r)
 }
+
+/// Lance un diagnostic complet (overlay, rapport HTML, partage, fiche d'intervention) et attend la fin.
+pub fn run_and_save(id: &'static str, note: String, s: &crate::settings::Settings) -> Result<Option<DiagResult>, String> {
+    use crate::util::{self, Level};
+    let stress = id != "config";
+    if stress && s.overlay {
+        crate::overlay::show(false);
+    }
+    let r = run(id, Opts { note, temp_limit: s.temp_limit, skip_gpu: s.skip_gpu });
+    if stress && s.overlay {
+        crate::overlay::hide_auto();
+    }
+    let r = match r {
+        Ok(Some(mut r)) => {
+            if s.share_qr {
+                crate::share::start();
+                if crate::share::firewall() == Some("failed") {
+                    util::log("QR code : impossible d’ouvrir le port 47610 dans le pare-feu Windows (droits administrateur requis). Le téléphone ne pourra pas ouvrir le rapport.", Level::Warn);
+                }
+            }
+            match crate::report::save(&r, s.share_qr) {
+                Ok(f) => {
+                    util::log(format!("Rapport enregistré : {}", f.display()), Level::Success);
+                    crate::intervention::attach_diag(&f, &r);
+                    r.report_file = Some(f.to_string_lossy().to_string());
+                }
+                Err(e) => util::log(format!("Rapport non enregistré : {e}"), Level::Error),
+            }
+            Ok(Some(r))
+        }
+        other => other,
+    };
+    if let Err(e) = &r {
+        util::log(format!("Erreur diagnostic : {e}"), Level::Error);
+    }
+    r
+}

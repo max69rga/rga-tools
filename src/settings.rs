@@ -11,11 +11,13 @@ pub struct Settings {
     pub auto_update: bool,
     pub overlay: bool,
     pub share_qr: bool,
+    /// Nom du technicien, repris sur les fiches d'intervention.
+    pub tech: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), temp_limit: 95, skip_gpu: false, auto_update: true, overlay: true, share_qr: true }
+        Self { theme: "dark".into(), temp_limit: 95, skip_gpu: false, auto_update: true, overlay: true, share_qr: true, tech: String::new() }
     }
 }
 

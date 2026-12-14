@@ -1,10 +1,20 @@
 //! Catalogue des logiciels et outils.
 
+use std::sync::{LazyLock, RwLock};
+
+use serde::Deserialize;
+
+/// Catalogue des logiciels : intégré à l'exe, remplacé par une version plus récente publiée sur GitHub
+/// (fichier `catalog/programs.json` de la branche main) sans avoir à republier l'application.
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/max69rga/rga-tools/main/catalog/programs.json";
+const EMBEDDED: &str = include_str!("../catalog/programs.json");
+
 pub struct Program {
     pub id: &'static str,
     pub name: &'static str,
     pub group: &'static str,
     pub desc: &'static str,
+    /// Liens directs (vides : installation par winget uniquement).
     pub x64: &'static str,
     pub x86: &'static str,
     pub args: &'static str,
@@ -12,51 +22,190 @@ pub struct Program {
     pub uninstall_guid: Option<&'static str>,
     /// Nom affiché dans « Applications installées » (expression régulière) : sert à vérifier l'installation.
     pub detect: &'static str,
+    /// Identifiant winget, utilisé en secours (ou en premier avec `winget_first`).
+    pub winget: &'static str,
+    pub winget_x86: &'static str,
+    pub winget_first: bool,
+    /// Couleur (0xRRGGBB) et initiales de la tuile.
+    pub color: u32,
+    pub initials: &'static str,
 }
 
-pub const PROGRAMS: &[Program] = &[
-    Program { id: "winrar", name: "WinRAR", group: "essentiels", desc: "Archiveur RAR / ZIP / 7z",
-        x64: "https://www.rarlab.com/rar/winrar-x64-701.exe", x86: "https://www.rarlab.com/rar/wrar701.exe", args: "/S", msi: false, detect: r"^WinRAR", uninstall_guid: None },
-    Program { id: "vlc", name: "VLC", group: "essentiels", desc: "Lecteur multimédia universel",
-        x64: "https://download.videolan.org/pub/videolan/vlc/last/win64/vlc-3.0.23-win64.exe",
-        x86: "https://download.videolan.org/pub/videolan/vlc/last/win32/vlc-3.0.23-win32.exe", args: "/S", msi: false, detect: r"^VLC media player", uninstall_guid: None },
-    Program { id: "onlyoffice", name: "OnlyOffice", group: "essentiels", desc: "Suite bureautique gratuite",
-        x64: "https://github.com/ONLYOFFICE/DesktopEditors/releases/latest/download/DesktopEditors_x64.exe",
-        x86: "https://github.com/ONLYOFFICE/DesktopEditors/releases/latest/download/DesktopEditors_x86.exe", args: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", msi: false, detect: r"(?i)^ONLYOFFICE", uninstall_guid: None },
-    Program { id: "chrome", name: "Google Chrome", group: "essentiels", desc: "Navigateur (MSI entreprise)",
-        x64: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
-        x86: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise.msi", args: "/qn /norestart ALLUSERS=1", msi: true, detect: r"^Google Chrome$", uninstall_guid: None },
-    Program { id: "anydesk", name: "AnyDesk", group: "essentiels", desc: "Prise en main à distance",
-        x64: "https://download.anydesk.com/AnyDesk.exe", x86: "https://download.anydesk.com/AnyDesk.exe",
-        args: "--install \"C:\\Program Files (x86)\\AnyDesk\" --start-with-win --create-shortcuts --create-desktop-icon --silent", msi: false, detect: r"^AnyDesk", uninstall_guid: None },
-    Program { id: "reader", name: "Adobe Reader DC", group: "essentiels", desc: "Lecteur PDF (FR)",
-        x64: "https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2500121288/AcroRdrDCx642500121288_fr_FR.exe",
-        x86: "https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2500121288/AcroRdrDC2500121288_fr_FR.exe",
-        args: "/sAll /rs /msi EULA_ACCEPT=YES", msi: false, detect: r"^Adobe Acrobat", uninstall_guid: Some("{AC76BA86-7AD7-1033-7B44-AC0F074E4100}") },
-    Program { id: "firefox", name: "Mozilla Firefox", group: "option", desc: "Navigateur open source (FR)",
-        x64: "https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=fr",
-        x86: "https://download.mozilla.org/?product=firefox-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, detect: r"^Mozilla Firefox", uninstall_guid: None },
-    Program { id: "thunderbird", name: "Thunderbird", group: "option", desc: "Client de messagerie (FR)",
-        x64: "https://download.mozilla.org/?product=thunderbird-latest-ssl&os=win64&lang=fr",
-        x86: "https://download.mozilla.org/?product=thunderbird-latest-ssl&os=win&lang=fr", args: "-ms", msi: false, detect: r"^Mozilla Thunderbird", uninstall_guid: None },
-    Program { id: "openshell", name: "Open Shell", group: "option", desc: "Menu Démarrer classique",
-        x64: "https://github.com/Open-Shell/Open-Shell-Menu/releases/download/v4.4.191/OpenShellSetup_4_4_191.exe",
-        x86: "https://github.com/Open-Shell/Open-Shell-Menu/releases/download/v4.4.191/OpenShellSetup_4_4_191.exe", args: "/quiet /norestart", msi: false, detect: r"^Open-Shell", uninstall_guid: None },
-];
+impl Program {
+    pub fn direct(&self) -> bool {
+        !self.x64.is_empty()
+    }
+    pub fn winget_id(&self, x86: bool) -> &'static str {
+        if x86 && !self.winget_x86.is_empty() { self.winget_x86 } else { self.winget }
+    }
+}
 
-/// Couleur de marque et initiales des tuiles logiciels.
-pub fn brand(id: &str) -> (u32, &'static str) {
-    match id {
-        "winrar" => (0x7c4dff, "Rr"),
-        "vlc" => (0xff8800, "VL"),
-        "onlyoffice" => (0xff6f3d, "OO"),
-        "chrome" => (0x4285f4, "Ch"),
-        "anydesk" => (0xef443b, "AD"),
-        "reader" => (0xd4151c, "Ar"),
-        "firefox" => (0xff7139, "Fx"),
-        "thunderbird" => (0x0a84ff, "Tb"),
-        "openshell" => (0x3aa0d8, "OS"),
-        _ => (0x555555, "??"),
+pub struct Group {
+    pub id: &'static str,
+    pub title: &'static str,
+}
+
+pub struct Catalog {
+    pub rev: u32,
+    pub groups: Vec<Group>,
+    pub programs: Vec<Program>,
+}
+
+#[derive(Deserialize)]
+struct GroupDef {
+    id: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct ProgramDef {
+    id: String,
+    name: String,
+    group: String,
+    #[serde(default)]
+    desc: String,
+    #[serde(default)]
+    x64: String,
+    #[serde(default)]
+    x86: String,
+    #[serde(default)]
+    args: String,
+    #[serde(default)]
+    msi: bool,
+    #[serde(default)]
+    uninstall_guid: Option<String>,
+    detect: String,
+    #[serde(default)]
+    winget: String,
+    #[serde(default)]
+    winget_x86: String,
+    #[serde(default)]
+    winget_first: bool,
+    #[serde(default)]
+    color: String,
+    #[serde(default)]
+    initials: String,
+}
+
+#[derive(Deserialize)]
+struct CatalogDef {
+    rev: u32,
+    groups: Vec<GroupDef>,
+    programs: Vec<ProgramDef>,
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// Lit et contrôle un catalogue. Le résultat vit jusqu'à la fin du programme (les écrans gardent
+/// des références vers les logiciels), un remplacement ne libère donc jamais l'ancien.
+fn parse(text: &str) -> Result<&'static Catalog, String> {
+    let def: CatalogDef = serde_json::from_str(text).map_err(|e| format!("JSON invalide : {e}"))?;
+    let mut ids = std::collections::HashSet::new();
+    for p in &def.programs {
+        if !ids.insert(p.id.clone()) {
+            return Err(format!("identifiant en double : {}", p.id));
+        }
+        if !def.groups.iter().any(|g| g.id == p.group) {
+            return Err(format!("{} : groupe inconnu « {} »", p.id, p.group));
+        }
+        regex::Regex::new(&p.detect).map_err(|e| format!("{} : détection invalide ({e})", p.id))?;
+        if p.x64.is_empty() && p.winget.is_empty() {
+            return Err(format!("{} : ni lien de téléchargement ni identifiant winget", p.id));
+        }
+        for u in [&p.x64, &p.x86] {
+            if !u.is_empty() && !u.starts_with("https://") {
+                return Err(format!("{} : lien non sécurisé", p.id));
+            }
+        }
+        if p.winget.chars().chain(p.winget_x86.chars()).any(|c| !(c.is_ascii_alphanumeric() || ".-_+".contains(c))) {
+            return Err(format!("{} : identifiant winget invalide", p.id));
+        }
+    }
+    if def.programs.is_empty() {
+        return Err("catalogue vide".into());
+    }
+    let programs = def
+        .programs
+        .into_iter()
+        .map(|p| {
+            let x86 = if p.x86.is_empty() { p.x64.clone() } else { p.x86 };
+            Program {
+                id: leak(p.id),
+                name: leak(p.name),
+                group: leak(p.group),
+                desc: leak(p.desc),
+                x64: leak(p.x64),
+                x86: leak(x86),
+                args: leak(p.args),
+                msi: p.msi,
+                uninstall_guid: p.uninstall_guid.filter(|g| !g.is_empty()).map(leak),
+                detect: leak(p.detect),
+                winget: leak(p.winget),
+                winget_x86: leak(p.winget_x86),
+                winget_first: p.winget_first,
+                color: u32::from_str_radix(p.color.trim_start_matches('#'), 16).unwrap_or(0x555555),
+                initials: leak(if p.initials.is_empty() { "??".into() } else { p.initials }),
+            }
+        })
+        .collect();
+    let groups = def.groups.into_iter().map(|g| Group { id: leak(g.id), title: leak(g.title) }).collect();
+    Ok(Box::leak(Box::new(Catalog { rev: def.rev, groups, programs })))
+}
+
+fn cache_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("catalog.json")
+}
+
+static CURRENT: LazyLock<RwLock<&'static Catalog>> = LazyLock::new(|| {
+    let embedded = parse(EMBEDDED).expect("catalogue intégré invalide");
+    // Copie téléchargée lors d'un lancement précédent, si elle est plus récente.
+    let cached = std::fs::read_to_string(cache_path()).ok().and_then(|t| parse(&t).ok()).filter(|c| c.rev > embedded.rev);
+    RwLock::new(cached.unwrap_or(embedded))
+});
+
+pub fn current() -> &'static Catalog {
+    *CURRENT.read().unwrap()
+}
+
+pub fn programs() -> &'static [Program] {
+    &current().programs
+}
+
+pub fn program(id: &str) -> Option<&'static Program> {
+    programs().iter().find(|p| p.id == id)
+}
+
+/// Télécharge le catalogue publié sur GitHub. Renvoie sa révision s'il remplace le catalogue en cours.
+pub fn refresh_remote() -> Option<u32> {
+    let resp = crate::util::agent().get(CATALOG_URL).header("User-Agent", crate::util::UA).call().ok()?;
+    // 404 tant que le fichier n'est pas publié : on garde le catalogue intégré, sans message.
+    if resp.status() != 200 {
+        return None;
+    }
+    let text = resp.into_body().read_to_string().ok()?;
+    let cat = match parse(&text) {
+        Ok(c) => c,
+        Err(e) => {
+            crate::util::log(format!("Catalogue en ligne ignoré : {e}."), crate::util::Level::Warn);
+            return None;
+        }
+    };
+    if cat.rev <= current().rev {
+        return None;
+    }
+    let _ = std::fs::write(cache_path(), &text);
+    *CURRENT.write().unwrap() = cat;
+    Some(cat.rev)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_catalog_is_valid() {
+        let c = super::parse(super::EMBEDDED).unwrap();
+        assert!(c.programs.iter().any(|p| p.group == "gaming"));
     }
 }
 

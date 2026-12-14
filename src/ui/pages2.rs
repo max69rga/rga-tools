@@ -75,32 +75,39 @@ impl App {
         let pal = p();
         let n = self.soft.len();
         let mut ess = false;
-        w::page_head(ui, "Logiciels", "Téléchargement depuis les sites officiels et installation silencieuse, sans aucune intervention. Cliquez sur une carte pour la sélectionner.", |ui| {
+        w::page_head(ui, "Logiciels", "Téléchargement depuis les sites officiels (winget en secours) et installation silencieuse, vérifiée une fois terminée. Cliquez sur une carte pour la sélectionner.", |ui| {
             if n == 0 && w::ghost(ui, "check", "Sélectionner les essentiels").clicked() {
                 ess = true;
             }
         });
         if ess {
-            self.soft.extend(catalog::PROGRAMS.iter().filter(|p| p.group == "essentiels").map(|p| p.id));
+            self.soft.extend(catalog::programs().iter().filter(|p| p.group == "essentiels").map(|p| p.id));
         }
-        for (group, title) in [("essentiels", "Essentiels"), ("option", "En option")] {
-            let progs: Vec<&catalog::Program> = catalog::PROGRAMS.iter().filter(|p| p.group == group).collect();
+        for g in &catalog::current().groups {
+            let (group, title) = (g.id, g.title);
+            let progs: Vec<&'static catalog::Program> = catalog::programs().iter().filter(|p| p.group == group).collect();
+            if progs.is_empty() {
+                continue;
+            }
             w::section(ui, title, Some(progs.len().to_string()));
             let mut toggle = None;
             w::grid(ui, group, 260.0, 12.0, progs.len(), |ui, i, h| {
                 let pr = progs[i];
                 let sel = self.soft.contains(pr.id);
                 let (resp, nat) = w::card_click(ui, sel, false, h, 16, |ui| {
+                    let head_top = ui.cursor().top();
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
-                        let (col, ini) = catalog::brand(pr.id);
+                        let (col, ini) = (pr.color, pr.initials);
                         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 10, Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, col as u8));
                         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, ini, theme::bold(15.0), Color32::WHITE);
                         w::row_text(ui, 30.0, RichText::new(pr.name).font(theme::semibold(14.5)), Some(RichText::new(pr.desc).size(12.5).color(pal.muted)));
                         w::check_mark(ui, sel);
                     });
-                    ui.add_space(14.0);
+                    // En-tête de hauteur fixe (description sur 2 lignes) : la ligne d'état reste alignée d'une carte à l'autre.
+                    let used = ui.cursor().top() - head_top;
+                    ui.add_space(14.0 + (44.0 - used).max(0.0));
                     ui.horizontal(|ui| {
                         let scope = format!("soft:{}", pr.id);
                         ui.allocate_ui_with_layout(vec2(ui.available_width() - 100.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
@@ -144,14 +151,18 @@ impl App {
                     self.soft.insert(id);
                 }
             }
+            if group == "gaming" {
+                self.gaming_panel(ui);
+            }
         }
+        self.winget_panel(ui);
     }
 
     pub(super) fn soft_install_selected(&mut self) {
         if self.soft.is_empty() {
             self.toast("Sélectionnez au moins un logiciel.", Level::Warn);
         } else {
-            let items: Vec<(String, bool)> = catalog::PROGRAMS.iter().filter(|p| self.soft.contains(p.id)).map(|p| (p.id.to_string(), self.arch_x86.contains(p.id))).collect();
+            let items: Vec<(String, bool)> = catalog::programs().iter().filter(|p| self.soft.contains(p.id)).map(|p| (p.id.to_string(), self.arch_x86.contains(p.id))).collect();
             self.show_console();
             self.job(move |tx| {
                 let ok = actions::soft_install(&items);
@@ -852,10 +863,11 @@ impl App {
 
         w::section(ui, "Raccourcis clavier", None);
         w::list(ui, |ui| {
-            let keys: [(&str, &str); 6] = [
+            let keys: [(&str, &str); 7] = [
                 ("Ctrl+1 … Ctrl+9, Ctrl+0", "Aller aux dix premières pages du menu (dans l'ordre)"),
                 ("Ctrl+Tab / Ctrl+Maj+Tab", "Page suivante / précédente"),
                 ("F5", "Actualiser la configuration, relancer l'analyse des journaux ou recharger les rapports"),
+                ("Ctrl+I", "Fiche d'intervention"),
                 ("Ctrl+J", "Afficher / masquer le journal"),
                 ("Échap", "Fermer le journal ou annuler une confirmation"),
                 ("Entrée", "Valider une confirmation ; lancer le diagnostic depuis le champ de description"),
