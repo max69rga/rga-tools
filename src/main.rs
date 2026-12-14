@@ -6,11 +6,14 @@ mod actions;
 mod catalog;
 mod diag;
 mod events;
+mod gaming;
 mod gpu;
 mod install;
+mod intervention;
 mod lhm;
 mod monitor;
 mod overlay;
+mod profiles;
 mod report;
 mod settings;
 mod share;
@@ -94,8 +97,65 @@ fn selftest(what: &str, out: Option<String>) {
         for (p, o) in &res {
             println!("[install] {} -> {:?} en {:.0}s", p.name, o, t.elapsed().as_secs_f32());
         }
-        let found = catalog::PROGRAMS.iter().find(|p| p.id == id).and_then(install::installed);
+        let found = catalog::program(id).and_then(install::installed);
         println!("[install] vérification registre : {found:?}");
+    }
+    if let Some(q) = what.strip_prefix("winget:") {
+        match install::winget_search(q) {
+            Ok(v) => {
+                println!("[winget] {} résultat(s)", v.len());
+                for h in v.iter().take(8) {
+                    println!("   {} | {} | {}", h.name, h.id, h.version);
+                }
+            }
+            Err(e) => println!("[winget] erreur : {e}"),
+        }
+    }
+    if what == "interv" {
+        // Fiche de démonstration rendue dans le dossier de test (rien n'est enregistré dans l'historique).
+        let now = chrono::Local::now();
+        let at = |m: i64| (now - chrono::Duration::minutes(m)).to_rfc3339();
+        let e = |m: i64, t: &str, l: &str| intervention::Entry { t: at(m), text: t.into(), level: l.into() };
+        let i = intervention::Intervention {
+            id: "demo".into(),
+            client: "Mme Martin".into(),
+            ticket: "2026-1214".into(),
+            tech: "Technicien RGA".into(),
+            pc: util::hostname(),
+            started: at(75),
+            ended: Some(at(0)),
+            notes: "Disque dur à surveiller.\nSauvegarde des photos conseillée.".into(),
+            entries: vec![
+                e(70, "Point de restauration créé.", "ok"),
+                e(62, "VLC : installé 3.0.24.", "ok"),
+                e(58, "Google Chrome : déjà à jour 143.0.7499.41.", "ok"),
+                e(51, "Adobe Reader DC : à vérifier — winget a terminé sans erreur mais le logiciel n'apparaît pas.", "warn"),
+                e(40, "AdwCleaner : 12 éléments supprimés.", "ok"),
+                e(22, "Optimisations gaming appliquées : 4/4.", "ok"),
+                e(12, "Thunderbird : échec — téléchargement impossible.", "err"),
+            ],
+            diags: vec![
+                intervention::DiagRef { t: at(72), profile: "Diagnostic rapide".into(), score: 58, file: "C:/demo/Diagnostic avant.html".into(),
+                    m: intervention::Metrics { errors: 2, warns: 5, cpu_temp_max: Some(94.0), gpu_temp_max: Some(81.0), cpu_score: Some(8120), gpu_fps: Some(140), free_c_gb: Some(6.2), startup: Some(14) } },
+                intervention::DiagRef { t: at(5), profile: "Diagnostic rapide".into(), score: 86, file: "C:/demo/Diagnostic après.html".into(),
+                    m: intervention::Metrics { errors: 0, warns: 2, cpu_temp_max: Some(78.0), gpu_temp_max: Some(80.0), cpu_score: Some(9410), gpu_fps: Some(141), free_c_gb: Some(23.8), startup: Some(9) } },
+            ],
+            freed_mb: 17_920,
+        };
+        let html = intervention::render(&i, &[("Ordinateur".into(), util::hostname()), ("Processeur".into(), crate::sysinfo::sys_info().cpu)]);
+        let f = out.join("fiche.html");
+        std::fs::write(&f, html).unwrap();
+        println!("[interv] {}", f.display());
+    }
+    if what == "metrics" {
+        match diag::run("config", diag::Opts { note: String::new(), temp_limit: 95, skip_gpu: true }) {
+            Ok(Some(r)) => println!("[metrics] {:?}", intervention::Metrics::of(&r)),
+            other => println!("[metrics] {other:?}"),
+        }
+    }
+    if what == "hw" {
+        let hw = gaming::hardware();
+        println!("[hw] {hw:#?}\n[hw] support : {:?}\n[hw] réglages : {:?}", hw.support(), gaming::tweak_state());
     }
     if what == "soft" {
         install::selftest(&out);

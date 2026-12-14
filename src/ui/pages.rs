@@ -113,6 +113,48 @@ impl App {
             ),
         ];
         w::grid(ui, "home-stats", 170.0, 12.0, stats.len(), |ui, i, h| w::stat(ui, stats[i].0, &stats[i].1, Some(&stats[i].2), None, h));
+        // Profils « en un clic ».
+        w::section(ui, "Profils en un clic", None);
+        let mut launch: Option<&'static str> = None;
+        let busy = self.busy > 0 || self.diag.as_ref().is_some_and(|d| d.running);
+        let profs = crate::profiles::PROFILES;
+        w::grid(ui, "profiles", 300.0, 12.0, profs.len(), |ui, i, h| {
+            let pr = &profs[i];
+            let mut nat = 0.0;
+            w::card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let top = ui.min_rect().top();
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    w::tool_ic(ui, pr.icon, 40.0);
+                    w::row_text(ui, 0.0, RichText::new(pr.name).font(theme::semibold(14.5)), Some(RichText::new(pr.desc).size(12.5).color(pal.muted)));
+                });
+                ui.add_space(10.0);
+                for (k, s) in pr.steps.iter().enumerate() {
+                    ui.label(RichText::new(format!("{}. {}", k + 1, s.label())).size(12.5).color(pal.text));
+                }
+                ui.add_space(12.0);
+                // Pied de carte calé en bas : boutons alignés d'une carte à l'autre.
+                let natural = ui.cursor().top() + 30.0 - top;
+                if h > natural {
+                    ui.add_space(h - natural);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(pr.duration).size(12.5).color(pal.muted));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled_ui(!busy, |ui| w::button(ui, Kind::Primary, Size::Sm, Some("play"), "Lancer")).inner.on_disabled_hover_text(w::BUSY_TIP).clicked() {
+                            launch = Some(pr.id);
+                        }
+                    });
+                });
+                nat = natural.max(ui.min_rect().bottom() - top - (h - natural).max(0.0));
+                ui.expand_to_include_y(top + h);
+            });
+            nat
+        });
+        if let Some(id) = launch {
+            self.ask_profile(id);
+        }
         w::section(ui, "Accès rapide", None);
         let tiles: [(Page, &str, &str, &str); 10] = [
             (Page::Diag, "stetho", "Diagnostic PC", "Tests de charge CPU / GPU / RAM / disques + rapport"),

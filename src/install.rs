@@ -77,7 +77,7 @@ fn find_in(entries: &[Found], p: &Program) -> Option<Found> {
 /// Version installée de chaque logiciel du catalogue (absent = non installé).
 pub fn installed_map() -> HashMap<&'static str, Found> {
     let entries = uninstall_entries();
-    catalog::PROGRAMS.iter().filter_map(|p| find_in(&entries, p).map(|f| (p.id, f))).collect()
+    catalog::programs().iter().filter_map(|p| find_in(&entries, p).map(|f| (p.id, f))).collect()
 }
 
 pub fn installed(p: &Program) -> Option<Found> {
@@ -485,6 +485,152 @@ fn install_file(p: &Program, file: &Path) -> Outcome {
     last
 }
 
+// ───────────────────────── winget ─────────────────────────
+
+/// Chemin de winget (gestionnaire de paquets de Windows), s'il est présent.
+pub fn winget_exe() -> Option<PathBuf> {
+    static W: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let local = util::env_path("LOCALAPPDATA").map(|d| d.join(r"Microsoft\WindowsApps\winget.exe"));
+        if let Some(p) = local.filter(|p| p.exists()) {
+            return Some(p);
+        }
+        let out = util::run_t("where winget.exe", 10);
+        out.out.lines().map(str::trim).find(|l| l.to_lowercase().ends_with("winget.exe")).map(PathBuf::from)
+    })
+    .clone()
+}
+
+/// Codes winget qui signifient « déjà installé / rien à mettre à jour ».
+const WINGET_ALREADY: [i32; 2] = [0x8A15_002Bu32 as i32, 0x8A15_0061u32 as i32];
+
+fn winget_meaning(code: i32) -> String {
+    match code as u32 {
+        0x8A15_0014 => "winget : aucun paquet ne correspond".into(),
+        0x8A15_0007 | 0x8A15_0008 => "winget : téléchargement impossible (connexion ?)".into(),
+        0x8A15_0010 | 0x8A15_002E => "winget : installation refusée par l'installeur".into(),
+        0x8A15_0101..=0x8A15_01FF => format!("winget : erreur de l'installeur (0x{:08X})", code as u32),
+        _ if code > 0 && code < 0x10000 => exit_meaning(code),
+        _ => format!("winget : code 0x{:08X}", code as u32),
+    }
+}
+
+/// Lance `winget install` pour un paquet (silencieux, accords acceptés). Renvoie le code de retour.
+pub fn winget_install(id: &str, x86: bool, scope: &str) -> RunResult {
+    let Some(exe) = winget_exe() else {
+        return RunResult { code: -1, timed_out: false };
+    };
+    let arch = if x86 { " --architecture x86" } else { "" };
+    let args = format!("install --id {id} --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity{arch}");
+    run_tracked(&exe.to_string_lossy(), &args, &exe, scope)
+}
+
+/// Installe un logiciel du catalogue avec winget, puis vérifie sa présence.
+fn install_winget(p: &Program, x86: bool) -> Outcome {
+    let scope = format!("soft:{}", p.id);
+    let id = p.winget_id(x86);
+    if id.is_empty() {
+        return Outcome::Failed("pas d'identifiant winget".into());
+    }
+    if winget_exe().is_none() {
+        return Outcome::Failed("winget n'est pas disponible sur ce PC".into());
+    }
+    let before = installed(p).map(|f| f.version);
+    if !wait_msi_free(&scope) {
+        return Outcome::Failed("Windows Installer est resté occupé plus de 10 minutes".into());
+    }
+    status(&scope, "Installation via winget…", Level::Info);
+    progress(&scope, -1, "");
+    log(format!("Installation de {} via winget ({id})…", p.name), Level::Info);
+    let r = winget_install(id, x86, &scope);
+    let code_ok = r.code == 0 || WINGET_ALREADY.contains(&r.code) || [3010, 1641].contains(&r.code);
+    let mut found = installed(p);
+    for _ in 0..10 {
+        if found.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        found = installed(p);
+    }
+    match found {
+        Some(f) if code_ok => Outcome::Ok { version: f.version, before },
+        None if code_ok => Outcome::Unverified("winget a terminé sans erreur mais le logiciel n'apparaît pas dans les programmes installés".into()),
+        _ => Outcome::Failed(if r.timed_out { "winget : délai dépassé".into() } else { winget_meaning(r.code) }),
+    }
+}
+
+/// Résultat de recherche winget.
+#[derive(Clone, Debug)]
+pub struct WingetHit {
+    pub name: String,
+    pub id: String,
+    pub version: String,
+}
+
+/// Recherche dans le dépôt winget (tableau texte : colonnes repérées sur la ligne d'en-tête).
+pub fn winget_search(query: &str) -> Result<Vec<WingetHit>, String> {
+    let exe = winget_exe().ok_or("winget n'est pas disponible sur ce PC")?;
+    let q: String = query.chars().filter(|c| c.is_alphanumeric() || " .-+_".contains(*c)).collect();
+    let q = q.trim();
+    if q.len() < 2 {
+        return Err("saisissez au moins 2 caractères".into());
+    }
+    let out = util::run_t(&format!("\"{}\" search \"{q}\" --source winget --count 40 --accept-source-agreements --disable-interactivity", exe.display()), 90);
+    let lines: Vec<&str> = out.out.lines().map(|l| l.rsplit('\r').next().unwrap_or(l)).collect();
+    let Some(dash) = lines.iter().position(|l| l.trim_start().starts_with("---")) else {
+        return Ok(vec![]);
+    };
+    if dash == 0 {
+        return Ok(vec![]);
+    }
+    // En-tête : Nom/Name, ID/Id, Version, … : début de chaque colonne (en caractères).
+    let header: Vec<char> = lines[dash - 1].trim_start_matches(|c: char| !c.is_alphanumeric()).chars().collect();
+    let skip = lines[dash - 1].chars().count() - header.len();
+    let mut starts = vec![];
+    for i in 0..header.len() {
+        if header[i] != ' ' && (i == 0 || header[i - 1] == ' ') {
+            starts.push(i + skip);
+        }
+    }
+    if starts.len() < 3 {
+        return Ok(vec![]);
+    }
+    let col = |row: &Vec<char>, k: usize| -> String {
+        let a = starts[k].min(row.len());
+        let b = starts.get(k + 1).copied().unwrap_or(row.len()).min(row.len());
+        row[a..b].iter().collect::<String>().trim().to_string()
+    };
+    Ok(lines[dash + 1..]
+        .iter()
+        .map(|l| l.chars().collect::<Vec<char>>())
+        .filter(|r| r.len() > starts[2])
+        .map(|r| WingetHit { name: col(&r, 0), id: col(&r, 1), version: col(&r, 2) })
+        .filter(|h| !h.id.is_empty() && !h.id.contains(' '))
+        .collect())
+}
+
+/// Installe un paquet trouvé par la recherche winget (pas de vérification par le registre).
+pub fn winget_install_hit(h: &WingetHit) -> bool {
+    let scope = format!("winget:{}", h.id);
+    if !wait_msi_free(&scope) {
+        log("Windows Installer est resté occupé plus de 10 minutes.", Level::Error);
+        return false;
+    }
+    log(format!("Installation de {} via winget ({})…", h.name, h.id), Level::Info);
+    status(&scope, "Installation…", Level::Info);
+    let r = winget_install(&h.id, false, &scope);
+    if r.code == 0 || WINGET_ALREADY.contains(&r.code) {
+        let txt = if r.code == 0 { "installé" } else { "déjà installé" };
+        log(format!("{} : {txt}.", h.name), Level::Success);
+        status(&scope, if r.code == 0 { "Installé" } else { "Déjà installé" }, Level::Success);
+        true
+    } else {
+        log(format!("{} : échec — {}.", h.name, winget_meaning(r.code)), Level::Error);
+        status(&scope, "Échec — voir le journal", Level::Error);
+        false
+    }
+}
+
 fn describe(o: &Outcome) -> String {
     match o {
         Outcome::Ok { version, .. } => format!("installé (version {version})"),
@@ -494,12 +640,13 @@ fn describe(o: &Outcome) -> String {
 
 // ───────────────────────── File d'installation ─────────────────────────
 
-type Slot = Mutex<Option<Result<PathBuf, String>>>;
+/// Ok(None) : rien à télécharger (installation par winget).
+type Slot = Mutex<Option<Result<Option<PathBuf>, String>>>;
 
 /// Installe la sélection : téléchargements en parallèle (3 à la fois), installations une par une,
 /// dans l'ordre, chacune vérifiée. items : (id, x86).
 pub fn install_all(items: &[(String, bool)]) -> Vec<(&'static Program, Outcome)> {
-    let progs: Vec<(&'static Program, bool)> = items.iter().filter_map(|(id, x86)| catalog::PROGRAMS.iter().find(|p| p.id == id).map(|p| (p, *x86))).collect();
+    let progs: Vec<(&'static Program, bool)> = items.iter().filter_map(|(id, x86)| catalog::program(id).map(|p| (p, *x86))).collect();
     let n = progs.len();
     if n == 0 {
         return vec![];
@@ -527,11 +674,17 @@ pub fn install_all(items: &[(String, bool)]) -> Vec<(&'static Program, Outcome)>
                 };
                 let (p, x86) = progs[i];
                 let scope = format!("soft:{}", p.id);
+                if !p.direct() || (p.winget_first && winget_exe().is_some()) {
+                    status(&scope, "En attente d'installation (winget)", Level::Info);
+                    *slots[i].lock().unwrap() = Some(Ok(None));
+                    ready.notify_all();
+                    continue;
+                }
                 let url = resolve_url(p, x86);
                 let file = file_name(p, x86);
                 status(&scope, "Téléchargement…", Level::Info);
                 log(format!("Téléchargement de {} ({})…", p.name, if x86 { "x86" } else { "x64" }), Level::Info);
-                let r = download_verified(&url, &file, p.msi, |pct| progress(&scope, pct, "")).map(|_| file);
+                let r = download_verified(&url, &file, p.msi, |pct| progress(&scope, pct, "")).map(|_| Some(file));
                 match &r {
                     Ok(_) => status(&scope, "Téléchargé — en attente d'installation", Level::Info),
                     Err(e) => {
@@ -546,7 +699,7 @@ pub fn install_all(items: &[(String, bool)]) -> Vec<(&'static Program, Outcome)>
     }
 
     let mut results = vec![];
-    for (i, (p, _)) in progs.iter().enumerate() {
+    for (i, (p, x86)) in progs.iter().enumerate() {
         let scope = format!("soft:{}", p.id);
         progress("global", (i * 100 / n) as i32, &format!("{} ({}/{n})", p.name, i + 1));
         let dl = {
@@ -556,14 +709,40 @@ pub fn install_all(items: &[(String, bool)]) -> Vec<(&'static Program, Outcome)>
             }
             s.take().unwrap()
         };
-        let outcome = match dl {
+        let can_winget = !p.winget.is_empty() && winget_exe().is_some();
+        let mut outcome = match dl {
+            Err(e) if can_winget => {
+                log(format!("   {} : téléchargement direct impossible, passage par winget.", p.name), Level::Warn);
+                let _ = e;
+                install_winget(p, *x86)
+            }
             Err(e) => Outcome::Failed(format!("téléchargement : {e}")),
-            Ok(file) => {
+            Ok(None) => install_winget(p, *x86),
+            Ok(Some(file)) => {
                 let o = install_file(p, &file);
                 util::safe_rm(&file);
-                o
+                if !o.ok() && can_winget {
+                    log(format!("   {} : {} — nouvel essai via winget…", p.name, describe(&o)), Level::Warn);
+                    install_winget(p, *x86)
+                } else {
+                    o
+                }
             }
         };
+        // winget d'abord (ex. Adobe) : en cas d'échec, lien direct du catalogue.
+        if !outcome.ok() && p.winget_first && p.direct() {
+            log(format!("   {} : {} — essai avec le lien direct…", p.name, describe(&outcome)), Level::Warn);
+            let file = file_name(p, *x86);
+            status(&scope, "Téléchargement…", Level::Info);
+            outcome = match download_verified(&resolve_url(p, *x86), &file, p.msi, |pct| progress(&scope, pct, "")) {
+                Ok(()) => {
+                    let o = install_file(p, &file);
+                    util::safe_rm(&file);
+                    o
+                }
+                Err(e) => Outcome::Failed(format!("téléchargement : {e}")),
+            };
+        }
         progress(&scope, 100, "");
         match &outcome {
             Outcome::Ok { version, before } => {
@@ -620,7 +799,7 @@ pub fn selftest(out: &Path) {
         println!("   {id:12} {} — {}", f.name, f.version);
     }
     for id in ["winrar", "vlc", "firefox", "chrome"] {
-        let p = catalog::PROGRAMS.iter().find(|p| p.id == id).unwrap();
+        let p = catalog::program(id).unwrap();
         let url = resolve_url(p, false);
         let dest = out.join(format!("dl_{id}{}", if p.msi { ".msi" } else { ".exe" }));
         let t = Instant::now();

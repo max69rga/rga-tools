@@ -4,6 +4,8 @@
 pub mod icon_paths;
 mod pages;
 mod pages2;
+mod pages3;
+mod pages4;
 pub mod theme;
 pub mod widgets;
 
@@ -52,6 +54,8 @@ pub enum Page {
     Optim,
     Lic,
     Settings,
+    /// Fiche d'intervention (ouverte depuis la barre du haut ou Ctrl+I).
+    Interv,
 }
 
 enum Nav {
@@ -86,6 +90,14 @@ pub enum Msg {
     /// Fin d'une lecture en arrière-plan (clé de `App::read`).
     Done(&'static str),
     SoftState(HashMap<&'static str, crate::install::Found>),
+    /// Nouveau catalogue de logiciels chargé depuis GitHub (révision).
+    Catalog(u32),
+    Hardware(crate::gaming::Hardware),
+    Tweaks(Vec<(&'static str, bool)>),
+    WingetHits(Result<Vec<crate::install::WingetHit>, String>),
+    IvHist(Vec<crate::intervention::Intervention>),
+    /// Un profil lance un diagnostic (la page Diagnostic l'affiche en cours).
+    DiagStarted,
     Toast(String, Level),
     Config(Value, Value),
     Events(Option<Analysis>),
@@ -108,6 +120,7 @@ pub enum Act {
     DiagFlow(u8, bool),
     InstallPawnIo,
     RunTool(&'static str, &'static str),
+    RunProfile(&'static str),
     UpdateInstall,
 }
 
@@ -185,6 +198,17 @@ pub struct App {
     /// Logiciels du catalogue déjà présents sur le PC (nom affiché, version), lus dans le registre.
     pub soft_state: Option<HashMap<&'static str, crate::install::Found>>,
     pub arch_x86: HashSet<&'static str>,
+    // Gaming
+    pub hw: Option<crate::gaming::Hardware>,
+    pub tweaks: Option<Vec<(&'static str, bool)>>,
+    pub tweak_sel: HashSet<&'static str>,
+    // Recherche winget
+    pub wg_q: String,
+    // Fiche d'intervention
+    pub iv_client: String,
+    pub iv_ticket: String,
+    pub iv_hist: Option<Vec<crate::intervention::Intervention>>,
+    pub wg_hits: Option<Result<Vec<crate::install::WingetHit>, String>>,
     pub office: Option<&'static str>,
     pub office_x86: bool,
     pub office_lang: &'static str,
@@ -225,7 +249,7 @@ impl App {
         theme::apply(ctx, settings.light());
         let (tx, rx) = channel();
         let sys = crate::sysinfo::sys_info();
-        let soft = crate::catalog::PROGRAMS.iter().filter(|p| p.group == "essentiels").map(|p| p.id).collect();
+        let soft = crate::catalog::programs().iter().filter(|p| p.group == "essentiels").map(|p| p.id).collect();
         let net = crate::catalog::NET_FIXES.iter().map(|f| f.id).collect();
         let mut app = App {
             tx,
@@ -250,6 +274,14 @@ impl App {
             soft,
             soft_state: None,
             arch_x86: HashSet::new(),
+            hw: None,
+            tweaks: None,
+            tweak_sel: crate::gaming::TWEAKS.iter().map(|t| t.id).filter(|id| *id != "power").collect(),
+            wg_q: String::new(),
+            iv_client: String::new(),
+            iv_ticket: String::new(),
+            iv_hist: None,
+            wg_hits: None,
             office: None,
             office_x86: false,
             office_lang: "fr-fr",
@@ -278,7 +310,7 @@ impl App {
             theme::apply(ctx, t == "light");
         }
         if !app.sys.is64 {
-            app.arch_x86 = crate::catalog::PROGRAMS.iter().map(|p| p.id).collect();
+            app.arch_x86 = crate::catalog::programs().iter().map(|p| p.id).collect();
         }
         util::log(
             format!(
@@ -293,6 +325,12 @@ impl App {
         // Statut du pilote de capteurs, partage des rapports, mises à jour au démarrage.
         app.bg(|tx| {
             let _ = tx.send(Msg::Sens(actions::pawnio_status()));
+        });
+        // Catalogue de logiciels publié sur GitHub (ajouts et liens corrigés sans nouvelle version).
+        app.bg(|tx| {
+            if let Some(rev) = crate::catalog::refresh_remote() {
+                let _ = tx.send(Msg::Catalog(rev));
+            }
         });
         if app.settings.share_qr {
             std::thread::spawn(|| {
@@ -350,6 +388,18 @@ impl App {
         self.read("soft-state", |tx| {
             let _ = tx.send(Msg::SoftState(crate::install::installed_map()));
         });
+        self.refresh_tweaks();
+        if self.hw.is_none() {
+            self.read("hardware", |tx| {
+                let _ = tx.send(Msg::Hardware(crate::gaming::hardware()));
+            });
+        }
+    }
+
+    pub fn refresh_tweaks(&mut self) {
+        self.read("tweaks", |tx| {
+            let _ = tx.send(Msg::Tweaks(crate::gaming::tweak_state()));
+        });
     }
 
     pub fn reading(&self, key: &str) -> bool {
@@ -380,6 +430,9 @@ impl App {
         }
         if page == Page::Soft {
             self.refresh_soft_state();
+        }
+        if page == Page::Interv {
+            self.iv_hist = Some(crate::intervention::list().into_iter().filter(|i| i.ended.is_some()).collect());
         }
         if page == Page::Diag || page == Page::Home {
             self.reports = crate::report::list();
@@ -415,6 +468,19 @@ impl App {
                 self.busy = self.busy.saturating_sub(1);
             }
             Msg::SoftState(m) => self.soft_state = Some(m),
+            Msg::Catalog(rev) => {
+                util::log(format!("Catalogue de logiciels mis à jour (révision {rev})."), Level::Info);
+                self.soft.retain(|id| crate::catalog::program(id).is_some());
+                self.soft_state = None;
+                if self.page == Page::Soft {
+                    self.refresh_soft_state();
+                }
+            }
+            Msg::Hardware(h) => self.hw = Some(h),
+            Msg::Tweaks(t) => self.tweaks = Some(t),
+            Msg::WingetHits(r) => self.wg_hits = Some(r),
+            Msg::IvHist(h) => self.iv_hist = Some(h),
+            Msg::DiagStarted => self.diag = Some(DiagUi { profile: "quick", note: String::new(), result: None, running: true }),
             Msg::Done(k) => {
                 self.reading.remove(k);
             }
@@ -488,6 +554,7 @@ impl App {
             Act::DiagFlow(stage, pawn) => self.diag_flow(stage, pawn),
             Act::InstallPawnIo => self.install_pawnio(false),
             Act::RunTool(scope, id) => self.run_tool(scope, id, true),
+            Act::RunProfile(id) => self.run_profile(id),
             Act::UpdateInstall => {
                 crate::diag::cancel();
                 match updater::install() {
@@ -551,37 +618,48 @@ impl App {
                 let st = actions::wait_pawnio();
                 let _ = tx.send(Msg::Sens(st));
             }
-            let stress = id != "config";
-            if stress && s.overlay {
-                crate::overlay::show(false);
-            }
-            let r = crate::diag::run(id, crate::diag::Opts { note, temp_limit: s.temp_limit, skip_gpu: s.skip_gpu });
-            if stress && s.overlay {
-                crate::overlay::hide_auto();
-            }
-            let r = match r {
-                Ok(Some(mut r)) => {
-                    if s.share_qr {
-                        crate::share::start();
-                        if crate::share::firewall() == Some("failed") {
-                            util::log("QR code : impossible d’ouvrir le port 47610 dans le pare-feu Windows (droits administrateur requis). Le téléphone ne pourra pas ouvrir le rapport.", Level::Warn);
-                        }
-                    }
-                    match crate::report::save(&r, s.share_qr) {
-                        Ok(f) => {
-                            util::log(format!("Rapport enregistré : {}", f.display()), Level::Success);
-                            r.report_file = Some(f.to_string_lossy().to_string());
-                        }
-                        Err(e) => util::log(format!("Rapport non enregistré : {e}"), Level::Error),
-                    }
-                    Ok(Some(r))
-                }
-                other => other,
-            };
-            if let Err(e) = &r {
-                util::log(format!("Erreur diagnostic : {e}"), Level::Error);
-            }
+            let r = crate::diag::run_and_save(id, note, &s);
             let _ = tx.send(Msg::Diag(r));
+        });
+    }
+
+    /// Profil « en un clic » : demande confirmation (étapes, durée) puis lance tout en arrière-plan.
+    pub fn ask_profile(&mut self, id: &'static str) {
+        let Some(p) = crate::profiles::get(id) else { return };
+        let mut text = String::new();
+        for (k, s) in p.steps.iter().enumerate() {
+            text.push_str(&format!("{}. {}\n", k + 1, s.label()));
+        }
+        text.push_str(&format!("\nDurée indicative : {}. Le PC est sollicité pendant les diagnostics ; évitez de l'utiliser.", p.duration));
+        if crate::intervention::current().is_none() {
+            text.push_str("\n\nAstuce : démarrez d'abord une fiche d'intervention (en haut) pour que tout y soit noté.");
+        }
+        if !self.sys.admin {
+            text.push_str("\n\nAttention : sans droits administrateur, plusieurs étapes échoueront.");
+        }
+        self.ask(&format!("Profil « {} »", p.name), &text, "Lancer", "Annuler", Act::RunProfile(id), Act::None);
+    }
+
+    fn run_profile(&mut self, id: &'static str) {
+        let Some(p) = crate::profiles::get(id) else { return };
+        if self.busy > 0 || self.diag.as_ref().is_some_and(|d| d.running) {
+            self.toast("Une opération est déjà en cours.", Level::Warn);
+            return;
+        }
+        self.show_console();
+        let s = self.settings.clone();
+        let is64 = self.sys.is64;
+        self.job(move |tx| {
+            let t2 = tx.clone();
+            let (ok, n) = crate::profiles::run(p, &s, is64, |ev| {
+                let _ = t2.send(match ev {
+                    None => Msg::DiagStarted,
+                    Some(r) => Msg::Diag(r),
+                });
+            });
+            let _ = tx.send(Msg::Toast(format!("Profil « {} » terminé : {ok}/{n} étape(s) réussie(s).", p.name), if ok == n { Level::Success } else { Level::Warn }));
+            let _ = tx.send(Msg::SoftState(crate::install::installed_map()));
+            let _ = tx.send(Msg::Tweaks(crate::gaming::tweak_state()));
         });
     }
 
@@ -692,6 +770,19 @@ impl App {
                         } else if badge(ui, "Mode standard — relancer en administrateur", theme::WARN, true).on_hover_text("Relancer en administrateur").clicked() {
                             actions::relaunch_admin();
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        // Fiche d'intervention : en cours (rouge, durée) ou à démarrer.
+                        match crate::intervention::current() {
+                            Some(iv) => {
+                                if badge(ui, &format!("Intervention : {} · {}", iv.title(), iv.duration()), theme::RED_HI, true).on_hover_text("Ouvrir la fiche d'intervention (Ctrl+I)").clicked() {
+                                    self.go(Page::Interv);
+                                }
+                            }
+                            None => {
+                                if badge(ui, "Démarrer une intervention", pal.muted, true).on_hover_text("Fiche d'intervention : les actions réalisées sont notées automatiquement (Ctrl+I)").clicked() {
+                                    self.go(Page::Interv);
+                                }
+                            }
                         }
                         if matches!(self.upd, UpdState::Available | UpdState::Downloading | UpdState::Ready) {
                             let txt = if self.upd == UpdState::Ready {
@@ -990,7 +1081,9 @@ impl eframe::App for App {
             self.action_bar(ui);
             let mut sa = egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt(("page", self.page as u8));
             if self.scroll_top {
-                sa = sa.vertical_scroll_offset(0.0);
+                // Mode capture : RGA_SNAP_SCROLL décale la page (sections du bas).
+                let off = if self.snap.is_some() { std::env::var("RGA_SNAP_SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0) } else { 0.0 };
+                sa = sa.vertical_scroll_offset(off);
                 self.scroll_top = false;
             }
             sa.show(ui, |ui| {
@@ -1037,6 +1130,9 @@ impl App {
             } else if i.consume_key(Modifiers::COMMAND, Key::Tab) {
                 target = Some(pages[(cur + 1) % pages.len()]);
             }
+            if i.consume_key(Modifiers::COMMAND, Key::I) {
+                target = Some(Page::Interv);
+            }
             if i.consume_key(Modifiers::COMMAND, Key::J) {
                 self.console_open = !self.console_open;
             }
@@ -1071,7 +1167,7 @@ impl App {
             _ => return,
         };
         let names: Vec<&str> = match self.page {
-            Page::Soft => crate::catalog::PROGRAMS.iter().filter(|p| self.soft.contains(p.id)).map(|p| p.name).collect(),
+            Page::Soft => crate::catalog::programs().iter().filter(|p| self.soft.contains(p.id)).map(|p| p.name).collect(),
             _ => crate::catalog::NET_FIXES.iter().filter(|f| self.net.contains(f.id)).map(|f| f.cmd).collect(),
         };
         let busy = self.busy > 0;
@@ -1128,6 +1224,7 @@ impl App {
             Page::Optim => self.page_optim(ui),
             Page::Lic => self.page_lic(ui),
             Page::Settings => self.page_settings(ui),
+            Page::Interv => self.page_interv(ui),
         }
     }
 }
@@ -1167,6 +1264,7 @@ impl Snap {
                     "optim" => Page::Optim,
                     "lic" => Page::Lic,
                     "settings" => Page::Settings,
+                    "interv" => Page::Interv,
                     _ => return None,
                 };
                 Some((n.trim().to_string(), pg))

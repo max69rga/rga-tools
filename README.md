@@ -26,7 +26,9 @@
 | **Configuration PC** | Inventaire matériel et logiciel + santé du système sur 30 jours |
 | **Journaux Windows** | Lecture des journaux Système / Application / Defender, problèmes connus expliqués (écrans bleus décodés, disques, pilotes, mises à jour, réseau…) avec la marche à suivre, export CSV |
 | **Outils de test** | OCCT, HWiNFO, Cinebench, diagnostic mémoire Windows, CrystalDiskInfo, FurMark, Core Temp |
-| **Logiciels** | Installation silencieuse depuis les sites officiels (x64 / x86) |
+| **Profils en un clic** | PC neuf, nettoyage complet, PC gaming : étapes enchaînées sans surveillance |
+| **Fiche d'intervention** | Client, dossier, technicien ; actions et diagnostics notés automatiquement ; comparaison avant / après ; fiche HTML imprimable avec signatures |
+| **Logiciels** | Installation silencieuse et vérifiée depuis les sites officiels (x64 / x86), winget en secours, recherche winget ; catégorie Gaming (lanceurs de jeux, optimisations Windows, pilotes NVIDIA / AMD / Intel, site du fabricant de la carte mère) |
 | **Microsoft Office** | 2013 → 2024 Professional Plus via Office Deployment Tool, désinstallation propre |
 | **Extensions** | Adblock Plus pour Chrome, Edge, Firefox |
 | **Nettoyage** | AdwCleaner, Malwarebytes, ESET Online Scanner, Defender Offline |
@@ -79,7 +81,11 @@ Outils de développement (builds debug uniquement) :
 ```
 src/
 ├─ main.rs          Point d'entrée : instance unique, test 3D (--gpu-test), fenêtre
-├─ catalog.rs       Logiciels, versions Office, outils, commandes réseau
+├─ catalog.rs       Catalogue des logiciels (catalog/programs.json), Office, outils, réseau
+├─ install.rs       Installation fiable : téléchargements vérifiés, suivi des installeurs, winget
+├─ gaming.rs        Optimisations gaming, cartes graphiques, carte mère et BIOS
+├─ intervention.rs  Fiche d'intervention (journal automatique, avant / après, fiche HTML)
+├─ profiles.rs      Profils en un clic
 ├─ util.rs          Commandes cmd / PowerShell, téléchargements, journal, progression
 ├─ settings.rs      Paramètres (%APPDATA%\RGA Tools\settings.json, repris de la v3)
 ├─ sysinfo.rs       Inventaire matériel et contrôles de santé (CIM / WMI)
@@ -97,6 +103,7 @@ src/
 ├─ ps/              Scripts PowerShell embarqués
 └─ ui/              Interface egui : thème, composants, pages
 installer/          Script NSIS de l'installeur
+catalog/            Catalogue des logiciels (lu en ligne au démarrage)
 ```
 
 ### Mises à jour automatiques
@@ -107,6 +114,15 @@ Au démarrage, RGA Tools interroge la dernière release du dépôt public `max69
 - **version portable** : téléchargement de `RGA-Tools-x.y.z-portable.exe`, remplacement de l'exe après fermeture, relance.
 
 Le téléchargement est contrôlé (taille et empreinte SHA-256 fournies par GitHub).
+
+### Catalogue des logiciels
+
+Les cartes de l'onglet **Logiciels** viennent de [`catalog/programs.json`](catalog/programs.json). Ce fichier est intégré à l'exe ; au démarrage, RGA Tools charge aussi la version de la branche `main` sur GitHub. Pour ajouter un logiciel ou corriger un lien sans publier de nouvelle version :
+
+1. Modifier `catalog/programs.json` et **augmenter `rev`** (les postes ne prennent un catalogue que si sa révision est plus grande).
+2. Pousser sur `main`. Les postes le chargent au lancement suivant ; un fichier invalide est ignoré (catalogue précédent conservé).
+
+Champs d'un logiciel : `id`, `name`, `group` (`essentiels`, `option`, `gaming` ou un groupe ajouté dans `groups`), `desc`, `x64` / `x86` (liens https, facultatifs), `args` (arguments silencieux), `msi`, `detect` (expression régulière du nom dans « Applications installées », sert à vérifier l'installation), `winget` / `winget_x86` (identifiants winget), `winget_first`, `color`, `initials`. Sans lien direct, l'installation passe par winget.
 
 ### Publier une version
 

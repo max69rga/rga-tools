@@ -12,7 +12,7 @@ use crate::util::{self, ja, jb, jf, jp, js};
 
 pub const LOGO_PNG: &[u8] = include_bytes!("../assets/logo-rga.png");
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -628,7 +628,7 @@ pub fn list() -> Vec<ReportInfo> {
 }
 
 /// Encodage base64 minimal (logo du rapport).
-mod base64_lite {
+pub(crate) mod base64_lite {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     pub fn encode(data: &[u8]) -> String {
         let mut out = String::with_capacity(data.len().div_ceil(3) * 4);

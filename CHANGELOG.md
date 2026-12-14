@@ -2,6 +2,22 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+- **Fiche d'intervention** (bouton « Démarrer une intervention » en haut, ou Ctrl+I) : client, n° de dossier, technicien. Chaque résultat d'action réalisé ensuite (installations, nettoyage, réparations, optimisations) et chaque diagnostic sont notés automatiquement. La fiche HTML imprimable (PDF) reprend le PC, les travaux, les diagnostics, les observations et deux cadres de signature. Elle est enregistrée à chaque changement et reprise si RGA Tools est fermé en cours de route.
+- **Profils en un clic** sur l'accueil : « PC neuf ou réinstallé », « Nettoyage complet » et « PC gaming ». Les étapes (point de restauration, logiciels, nettoyage, SFC, optimisations, diagnostics) s'enchaînent sans surveillance, après une confirmation qui les liste avec la durée indicative.
+- **Avant / après** : la fiche compare le premier et le dernier diagnostic de l'intervention (note, problèmes, températures, scores, espace libre, programmes au démarrage) et indique l'espace libéré par le nettoyage. Le tableau est aussi visible dans l'application.
+- **Catégorie Gaming** dans Logiciels : Steam, Discord, Epic Games, EA app, Ubisoft Connect, Battle.net, GOG Galaxy, MSI Afterburner, Visual C++ et Display Driver Uninstaller.
+- **Optimisations gaming** : Mode Jeu, arrêt de l'enregistrement en arrière-plan, planification GPU matérielle, plan d'alimentation Performances optimales, accélération de la souris. État actuel affiché, retour aux réglages Windows en un clic.
+- **Pilotes graphiques** : cartes NVIDIA, AMD et Intel détectées avec la version et l'âge du pilote, et lien vers la page de mise à jour officielle.
+- **Carte mère et BIOS** : modèle et version du BIOS détectés, ouverture de la page de support du fabricant (ASUS, MSI, Gigabyte, ASRock ; Dell avec le numéro de série, HP, Lenovo, Acer pour les PC de marque).
+- **Recherche winget** en bas de Logiciels : tout logiciel du dépôt winget de Microsoft peut être installé en silence.
+
+### Modifié
+- **Catalogue des logiciels en ligne** (`catalog/programs.json`) : RGA Tools charge la dernière version publiée sur GitHub au démarrage. Ajouter un logiciel ou corriger un lien ne demande plus de nouvelle version.
+- **winget en secours** : si le téléchargement officiel ou l'installation échoue, RGA Tools réessaie avec winget. Adobe Reader passe d'abord par winget (toujours la dernière version).
+
 ## [4.0.0] — 2026-12-14
 
 ### Modifié

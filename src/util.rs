@@ -89,6 +89,13 @@ pub fn log(msg: impl Into<String>, level: Level) {
     if let Some(c) = &b.ctx {
         c.request_repaint();
     }
+    drop(b);
+    // Résultats d'actions : ajoutés à la fiche d'intervention ouverte.
+    if matches!(level, Level::Success | Level::Warn | Level::Error) {
+        for line in msg.split('\n') {
+            crate::intervention::record(line, level);
+        }
+    }
 }
 
 pub fn info(msg: impl Into<String>) {
