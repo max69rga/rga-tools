@@ -1,0 +1,4 @@
+# Runtime Visual C++ lié dans l'exe : sans cela, RGA Tools ne démarre pas sur un Windows neuf
+# (« VCRUNTIME140.dll est introuvable »).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

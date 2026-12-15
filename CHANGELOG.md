@@ -2,6 +2,11 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [4.1.1] — 2026-12-15
+
+### Corrigé
+- **RGA Tools ne démarrait pas sur certains PC** (« VCRUNTIME140.dll est introuvable ») : les versions 4.0.0 et 4.1.0 avaient besoin du runtime Visual C++, absent d'un Windows neuf. Il est maintenant intégré à l'exe, rien n'est à installer. Sur un PC bloqué, téléchargez et lancez le setup 4.1.1 : la mise à jour automatique ne peut pas s'y faire, puisque l'application ne s'ouvre pas.
+
 ## [4.1.0] — 2026-12-14
 
 ### Ajouté
