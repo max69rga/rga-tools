@@ -44,6 +44,11 @@ jobs:
       - name: Compilation
         run: cargo build --release --locked
 
+      - name: Contrôle des DLL requises
+        env:
+          PYTHONUTF8: 1
+        run: python scripts/check-dlls.py target/release/rga-tools.exe
+
       - name: Portable + installeur
         shell: pwsh
         run: |
