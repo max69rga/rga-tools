@@ -52,6 +52,10 @@ fn main() {
         gpu::run_window();
         return;
     }
+    // Appelé par l'installeur (case « Pilote de capteurs ») : installe PawnIO puis quitte, sans fenêtre.
+    if args.iter().any(|a| a == "--install-pawnio") {
+        std::process::exit(if actions::install_pawnio() { 0 } else { 1 });
+    }
     #[cfg(debug_assertions)]
     if let Some(i) = args.iter().position(|a| a == "--selftest") {
         selftest(args.get(i + 1).map(String::as_str).unwrap_or("all"), args.get(i + 2).cloned());
@@ -151,6 +155,17 @@ fn selftest(what: &str, out: Option<String>) {
         match diag::run("config", diag::Opts { note: String::new(), temp_limit: 95, skip_gpu: true }) {
             Ok(Some(r)) => println!("[metrics] {:?}", intervention::Metrics::of(&r)),
             other => println!("[metrics] {other:?}"),
+        }
+    }
+    if what == "pawnio" {
+        // Téléchargement et contrôle seulement : rien n'est installé.
+        println!("[pawnio] état : {:?}", actions::pawnio_status());
+        match actions::fetch_pawnio() {
+            Ok(f) => {
+                println!("[pawnio] {} : {:?}", f.display(), updater::sha256_file(&f));
+                util::safe_rm(&f);
+            }
+            Err(e) => println!("[pawnio] erreur : {e}"),
         }
     }
     if what == "hw" {

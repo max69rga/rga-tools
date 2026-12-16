@@ -202,6 +202,12 @@ pub fn download(mut on_pct: impl FnMut(i32)) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Empreinte SHA-256 d'un fichier, en hexadécimal minuscule.
+pub fn sha256_file(p: &std::path::Path) -> Result<String, String> {
+    let data = std::fs::read(p).map_err(|e| e.to_string())?;
+    Ok(Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub fn is_downloaded() -> bool {
     STATE.lock().unwrap().downloaded.is_some()
 }

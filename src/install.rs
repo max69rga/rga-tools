@@ -291,7 +291,7 @@ pub struct RunResult {
 }
 
 /// Lance l'installeur et attend la fin réelle de l'installation (sous-processus compris).
-fn run_tracked(exe: &str, args: &str, installer: &Path, scope: &str) -> RunResult {
+pub fn run_tracked(exe: &str, args: &str, installer: &Path, scope: &str) -> RunResult {
     let job = Job::new();
     let mut child = match Command::new(exe).raw_arg(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         Ok(c) => c,

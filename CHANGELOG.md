@@ -2,6 +2,17 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [4.2.0] — 2026-12-16
+
+### Ajouté
+- **Pilote de capteurs PawnIO proposé par l'installeur** (coché par défaut) : la température du processeur est disponible dès le premier lancement. La mise à jour automatique n'ajoute pas le pilote d'elle-même ; en installation silencieuse, ajouter `/PAWNIO`.
+
+### Modifié
+- Depuis l'application, PawnIO s'installe en un clic, sans assistant à suivre. Le fichier téléchargé est contrôlé avec l'empreinte SHA-256 officielle.
+
+### Corrigé
+- Le relevé des capteurs indique maintenant la version de PawnIO installée.
+
 ## [4.1.1] — 2026-12-15
 
 ### Corrigé

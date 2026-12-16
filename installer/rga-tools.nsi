@@ -51,6 +51,7 @@ VIAddVersionKey "LegalCopyright" "© ${COMPANY}"
 !define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP}"
 
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -59,6 +60,7 @@ VIAddVersionKey "LegalCopyright" "© ${COMPANY}"
 !insertmacro MUI_LANGUAGE "French"
 
 Var ForceRun
+Var WantPawnIO
 
 Function .onInit
   ${If} ${RunningX64}
@@ -69,6 +71,11 @@ Function .onInit
   ${GetOptions} $0 "--force-run" $1
   ${IfNot} ${Errors}
     StrCpy $ForceRun "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/PAWNIO" $1
+  ${IfNot} ${Errors}
+    StrCpy $WantPawnIO "1"
   ${EndIf}
 FunctionEnd
 
@@ -92,7 +99,8 @@ Function WaitAppClosed
   Sleep 1000
 FunctionEnd
 
-Section "Install"
+Section "${APP}" SecApp
+  SectionIn RO
   SetShellVarContext all
   Call WaitAppClosed
 
@@ -134,10 +142,39 @@ Section "Install"
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" "$0"
 
+SectionEnd
+
+; Pilote PawnIO (température du processeur) : téléchargé depuis son GitHub officiel et contrôlé par l'application.
+; Coché par défaut dans l'assistant. En mode silencieux (mise à jour automatique), aucun pilote n'est ajouté
+; sans accord : il faut passer /PAWNIO. Un échec (pas d'Internet) n'empêche pas l'installation de RGA Tools.
+Section "Pilote de capteurs PawnIO" SecPawnIO
+  ${If} ${Silent}
+  ${AndIf} $WantPawnIO != "1"
+    Return
+  ${EndIf}
+  DetailPrint "Installation du pilote de capteurs PawnIO…"
+  ClearErrors
+  ExecWait '"$INSTDIR\${APP}.exe" --install-pawnio' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    DetailPrint "PawnIO non installé : à relancer depuis RGA Tools, Paramètres."
+    MessageBox MB_OK|MB_ICONINFORMATION "Le pilote de capteurs PawnIO n'a pas pu être installé (connexion Internet ?).$\r$\n$\r$\nRGA Tools fonctionne sans lui, mais n'affiche pas la température du processeur. Vous pourrez l'installer depuis Paramètres." /SD IDOK
+  ${EndIf}
+SectionEnd
+
+; Relance après une mise à jour automatique.
+Section "-Relance"
   ${If} $ForceRun == "1"
     Exec '"$INSTDIR\${APP}.exe"'
   ${EndIf}
 SectionEnd
+
+LangString DESC_App ${LANG_FRENCH} "L'application RGA Tools (obligatoire)."
+LangString DESC_PawnIO ${LANG_FRENCH} "Nécessaire pour lire la température du processeur. Pilote signé et open source, téléchargé depuis son site officiel (connexion Internet requise)."
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} $(DESC_App)
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPawnIO} $(DESC_PawnIO)
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function un.onInit
   ${If} ${RunningX64}
