@@ -157,6 +157,14 @@ fn selftest(what: &str, out: Option<String>) {
             other => println!("[metrics] {other:?}"),
         }
     }
+    if let Some(id) = what.strip_prefix("office:") {
+        // Prépare l'outil et sa configuration seulement : rien n'est installé.
+        let o = catalog::OFFICE.iter().find(|o| o.id == id).expect("version inconnue");
+        match actions::office_prepare(o, false, "", "fr-fr") {
+            Ok(s) => println!("[office] {} | {}\n{}", s.setup.display(), s.cfg.display(), std::fs::read_to_string(&s.cfg).unwrap_or_default()),
+            Err(e) => println!("[office] erreur : {e}"),
+        }
+    }
     if what == "pawnio" {
         // Téléchargement et contrôle seulement : rien n'est installé.
         println!("[pawnio] état : {:?}", actions::pawnio_status());

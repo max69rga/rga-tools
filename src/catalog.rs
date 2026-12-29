@@ -225,7 +225,8 @@ pub const OFFICE: &[Office] = &[
     Office { id: "o2013", name: "Office 2013", product: "ProPlusRetail", channel: "Current", note: "ProPlusRetail via ODT" },
 ];
 
-pub const ODT_URL: &str = "https://download.microsoft.com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_18227-20162.exe";
+/// Outil d'installation Office (ODT) : toujours la dernière version, sans paquet à extraire.
+pub const ODT_URL: &str = "https://officecdn.microsoft.com/pr/wsus/setup.exe";
 pub const OFFSCRUB_URL: &str = "https://aka.ms/SaraSetup";
 
 pub const OFFICE_LANGS: &[(&str, &str)] = &[("fr-fr", "Français"), ("en-us", "English"), ("de-de", "Deutsch"), ("es-es", "Español"), ("it-it", "Italiano")];

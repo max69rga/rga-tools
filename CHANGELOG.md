@@ -2,7 +2,7 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
-## [4.2.0] — 2026-12-16
+## [4.2.0] — 2026-12-29
 
 ### Ajouté
 - **Pilote de capteurs PawnIO proposé par l'installeur** (coché par défaut) : la température du processeur est disponible dès le premier lancement. La mise à jour automatique n'ajoute pas le pilote d'elle-même ; en installation silencieuse, ajouter `/PAWNIO`.
@@ -11,6 +11,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 - Depuis l'application, PawnIO s'installe en un clic, sans assistant à suivre. Le fichier téléchargé est contrôlé avec l'empreinte SHA-256 officielle.
 
 ### Corrigé
+- **Office** : l'outil d'installation est récupéré directement sur les serveurs Microsoft, toujours dans sa dernière version et avec contrôle de sa signature. RGA Tools ne cherche plus un `setup.exe` extrait en local, et aucun fichier resté d'une installation précédente n'est réutilisé.
 - Le relevé des capteurs indique maintenant la version de PawnIO installée.
 
 ## [4.1.1] — 2026-12-15
