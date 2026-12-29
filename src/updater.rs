@@ -1,9 +1,9 @@
 //! Mises à jour via les releases GitHub.
 //! - Version installée (NSIS) : télécharge le setup et le lance en silencieux, puis relance l'application.
-//! - Version portable : télécharge le nouvel exe et remplace l'ancien après fermeture.
+//! - Version portable : télécharge le nouvel exe, prend la place de l'ancien (renommé) et le relance.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::Value;
@@ -226,37 +226,11 @@ pub fn install() -> Result<(), String> {
         }
         Mode::Portable => {
             let target = std::env::current_exe().map_err(|e| e.to_string())?;
-            let script = util::tmp_file("rga-update.cmd");
-            let body = [
-                "@echo off".to_string(),
-                "setlocal".into(),
-                format!("set \"NEW={}\"", file.display()),
-                format!("set \"TARGET={}\"", target.display()),
-                // Attendre la fermeture de l'application (jusqu'à ~60 s) puis remplacer l'exe.
-                "for /l %%i in (1,1,60) do (".into(),
-                "  move /y \"%NEW%\" \"%TARGET%\" >nul 2>&1 && goto ok".into(),
-                "  timeout /t 1 /nobreak >nul".into(),
-                ")".into(),
-                "exit /b 1".into(),
-                ":ok".into(),
-                "start \"\" \"%TARGET%\"".into(),
-                "(goto) 2>nul & del \"%~f0\"".into(),
-                String::new(),
-            ]
-            .join("\r\n");
-            // cmd.exe lit le script dans la page de code OEM : on évite les accents dans les chemins quand c'est possible.
-            std::fs::write(&script, body).map_err(|e| e.to_string())?;
-            let ok = std::process::Command::new("cmd.exe")
-                .args(["/d", "/c"])
-                .arg(&script)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags_no_window()
-                .spawn()
-                .is_ok();
-            if !ok {
-                return Err("Impossible de lancer le script de remplacement.".into());
+            replace_exe(&file, &target)?;
+            util::safe_rm(&file);
+            // La nouvelle version attend la fermeture de celle-ci avant de s'ouvrir.
+            if !util::spawn_detached(&target, &[AFTER_UPDATE, &std::process::id().to_string()]) {
+                return Err("Mise à jour en place : fermez puis rouvrez RGA Tools.".into());
             }
         }
         Mode::Dev => return Err("Installation automatique indisponible en mode développement.".into()),
@@ -264,13 +238,62 @@ pub fn install() -> Result<(), String> {
     Ok(())
 }
 
-trait NoWindow {
-    fn creation_flags_no_window(&mut self) -> &mut Self;
+/// Argument passé à la nouvelle version : numéro du processus à attendre.
+pub const AFTER_UPDATE: &str = "--after-update";
+
+fn old_exe(target: &Path) -> PathBuf {
+    target.with_extension("exe.old")
 }
 
-impl NoWindow for std::process::Command {
-    fn creation_flags_no_window(&mut self) -> &mut Self {
-        use std::os::windows::process::CommandExt;
-        self.creation_flags(0x0800_0000 | 0x0000_0008)
+/// Remplace un exe, même en cours d'exécution : Windows interdit de l'écraser mais permet de le renommer.
+/// En cas d'échec, l'ancien exe est remis en place.
+pub fn replace_exe(new: &Path, target: &Path) -> Result<(), String> {
+    let old = old_exe(target);
+    util::safe_rm(&old);
+    std::fs::rename(target, &old).map_err(|e| format!("Impossible de remplacer {} : {e}", target.display()))?;
+    // Copie et non déplacement : l'exe peut être sur une clé USB.
+    if let Err(e) = std::fs::copy(new, target) {
+        util::safe_rm(target);
+        let _ = std::fs::rename(&old, target);
+        return Err(format!("Copie de la nouvelle version impossible : {e}"));
+    }
+    Ok(())
+}
+
+/// Au démarrage : attend la fermeture de l'ancienne version s'il y a lieu, puis supprime son exe.
+pub fn finish_update(args: &[String]) {
+    if let Some(pid) = args.iter().position(|a| a == AFTER_UPDATE).and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(h, 30_000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let old = old_exe(&exe);
+        if old.exists() {
+            util::safe_rm(&old);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn replace_and_rollback() {
+        let d = std::env::temp_dir().join(format!("rga-maj-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (new, target) = (d.join("new.exe"), d.join("RGA été.exe"));
+        std::fs::write(&new, "2").unwrap();
+        std::fs::write(&target, "1").unwrap();
+        super::replace_exe(&new, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"2");
+        // Nouvelle version illisible : l'exe en place est conservé.
+        assert!(super::replace_exe(&d.join("absent.exe"), &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"2");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
