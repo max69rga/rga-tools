@@ -171,31 +171,56 @@ pub fn wait_pawnio() -> PawnIo {
     pawnio_status()
 }
 
+/// Télécharge l'installeur officiel de PawnIO et contrôle son empreinte SHA-256 publiée par GitHub.
+pub fn fetch_pawnio() -> Result<PathBuf, String> {
+    log("Recherche de la dernière version de PawnIO…", Level::Info);
+    let resp = util::agent()
+        .get("https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest")
+        .header("User-Agent", "RGA-Tools")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let st = resp.status().as_u16();
+    if !(200..300).contains(&st) {
+        return Err(format!("GitHub a répondu {st}"));
+    }
+    let txt = resp.into_body().read_to_string().map_err(|e| e.to_string())?;
+    let rel: serde_json::Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
+    let asset = util::ja(util::jp(&rel, "assets"))
+        .into_iter()
+        .find(|a| util::js(util::jp(a, "name")).to_lowercase().ends_with("pawnio_setup.exe"))
+        .ok_or("Installeur PawnIO introuvable dans la dernière version")?;
+    let digest = util::js(util::jp(asset, "digest"));
+    let want = digest.strip_prefix("sha256:").ok_or("empreinte SHA-256 de l'installeur absente")?.to_lowercase();
+    let file = util::tmp_file("PawnIO_setup.exe");
+    log(format!("Téléchargement de PawnIO {}…", util::js(util::jp(&rel, "tag_name"))), Level::Info);
+    crate::install::download_verified(&util::js(util::jp(asset, "browser_download_url")), &file, false, |p| progress("global", p, "Téléchargement de PawnIO"))?;
+    if crate::updater::sha256_file(&file)? != want {
+        util::safe_rm(&file);
+        return Err("le fichier téléchargé ne correspond pas à l'empreinte officielle".into());
+    }
+    Ok(file)
+}
+
+/// Installe le pilote PawnIO sans assistant : installeur officiel, téléchargé depuis son GitHub et contrôlé
+/// (empreinte SHA-256 publiée). Sans effet si le pilote est déjà actif.
 pub fn install_pawnio() -> bool {
+    if pawnio_status() == PawnIo::Running {
+        log("Pilote PawnIO déjà installé.", Level::Info);
+        return true;
+    }
     let go = || -> Result<(), String> {
-        log("Recherche de la dernière version de PawnIO…", Level::Info);
-        let resp = util::agent()
-            .get("https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest")
-            .header("User-Agent", "RGA-Tools")
-            .header("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(|e| e.to_string())?;
-        let st = resp.status().as_u16();
-        if !(200..300).contains(&st) {
-            return Err(format!("GitHub a répondu {st}"));
+        let file = fetch_pawnio()?;
+        progress("global", -1, "Installation de PawnIO…");
+        log("Installation silencieuse du pilote PawnIO…", Level::Info);
+        let r = crate::install::run_tracked(&file.to_string_lossy(), "-install -silent", &file, "pawnio");
+        util::safe_rm(&file);
+        match r.code {
+            0 => log("Pilote PawnIO installé.", Level::Success),
+            3010 => log("Pilote PawnIO installé : redémarrez le PC pour l'activer.", Level::Warn),
+            740 => return Err("droits administrateur nécessaires".into()),
+            c => return Err(format!("l'installeur a échoué (code {c})")),
         }
-        let txt = resp.into_body().read_to_string().map_err(|e| e.to_string())?;
-        let rel: serde_json::Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
-        let asset = util::ja(util::jp(&rel, "assets"))
-            .into_iter()
-            .find(|a| util::js(util::jp(a, "name")).to_lowercase().ends_with("pawnio_setup.exe"))
-            .ok_or("Installeur PawnIO introuvable dans la dernière version")?;
-        let file = util::tmp_file("PawnIO_setup.exe");
-        log(format!("Téléchargement de PawnIO {}…", util::js(util::jp(&rel, "tag_name"))), Level::Info);
-        util::download(&util::js(util::jp(asset, "browser_download_url")), &file, |p| progress("global", p, "Téléchargement de PawnIO"))?;
-        progress("global", 100, "PawnIO téléchargé");
-        log("Installeur PawnIO lancé : suivez l'assistant.", Level::Success);
-        util::launch(&file.to_string_lossy(), "");
         Ok(())
     };
     match go() {
@@ -247,25 +272,28 @@ pub fn key_ok(key: &str) -> bool {
     Regex::new(r"(?i)^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$").unwrap().is_match(key.trim())
 }
 
-pub fn office_install(id: &str, x86: bool, key: &str, lang: &str) -> bool {
-    let Some(o) = catalog::OFFICE.iter().find(|o| o.id == id) else { return false };
-    let odt_exe = util::tmp_file("ODT_Setup.exe");
-    let odt_dir = util::tmp_file("ODT");
-    let _ = std::fs::create_dir_all(&odt_dir);
-    log("Téléchargement de l'Office Deployment Tool…", Level::Info);
-    progress("global", 0, "Téléchargement ODT");
-    if let Err(e) = util::download(catalog::ODT_URL, &odt_exe, |p| progress("global", (p.max(0) as f64 * 0.05).round() as i32, "Téléchargement ODT")) {
-        log(format!("Erreur ODT : {e}"), Level::Error);
-        return false;
+/// Fichiers prêts pour l'installation d'Office : l'outil Microsoft et sa configuration.
+pub struct OfficeSetup {
+    pub dir: PathBuf,
+    pub setup: PathBuf,
+    pub cfg: PathBuf,
+}
+
+/// Récupère en ligne le setup.exe officiel (signature vérifiée) et écrit la configuration.
+/// Le dossier est recréé vide à chaque fois : l'outil Microsoft cherche d'abord des fichiers Office
+/// à côté de lui et ne télécharge que s'il n'en trouve pas.
+pub fn office_prepare(o: &catalog::Office, x86: bool, key: &str, lang: &str) -> Result<OfficeSetup, String> {
+    let dir = util::tmp_file("ODT");
+    util::safe_rm(&dir);
+    if dir.exists() {
+        return Err(format!("dossier {} encore utilisé : une installation d'Office est peut-être déjà en cours", dir.display()));
     }
-    run_t(&format!("\"{}\" /quiet /extract:\"{}\"", odt_exe.display(), odt_dir.display()), 120);
-    let setup = odt_dir.join("setup.exe");
-    if !setup.exists() {
-        log(format!("setup.exe introuvable dans {}", odt_dir.display()), Level::Error);
-        return false;
-    }
-    log("Nettoyage des tâches planifiées Office…", Level::Info);
-    run("schtasks /delete /tn \"\\Microsoft\\Office\" /f");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let setup = dir.join("setup.exe");
+    log("Téléchargement de l'outil d'installation Office (serveurs Microsoft)…", Level::Info);
+    crate::install::download_verified(catalog::ODT_URL, &setup, false, |p| {
+        progress("global", (p.max(0) as f64 * 0.05).round() as i32, "Téléchargement de l'outil Office")
+    })?;
     let bits = if x86 { "32" } else { "64" };
     let pid = if key_ok(key) { format!(" PIDKEY=\"{}\"", key.trim().to_uppercase()) } else { String::new() };
     let lang = if lang.is_empty() { "fr-fr" } else { lang };
@@ -286,11 +314,28 @@ pub fn office_install(id: &str, x86: bool, key: &str, lang: &str) -> bool {
 </Configuration>"#,
         o.channel,
         o.product,
-        odt_dir.display(),
+        dir.display(),
         if pid.is_empty() { 0 } else { 1 }
     );
-    let cfg = odt_dir.join("config.xml");
-    let _ = std::fs::write(&cfg, xml);
+    let cfg = dir.join("config.xml");
+    std::fs::write(&cfg, xml).map_err(|e| e.to_string())?;
+    Ok(OfficeSetup { dir, setup, cfg })
+}
+
+pub fn office_install(id: &str, x86: bool, key: &str, lang: &str) -> bool {
+    let Some(o) = catalog::OFFICE.iter().find(|o| o.id == id) else { return false };
+    progress("global", 0, "Téléchargement de l'outil Office");
+    let OfficeSetup { dir: odt_dir, setup, cfg } = match office_prepare(o, x86, key, lang) {
+        Ok(s) => s,
+        Err(e) => {
+            log(format!("Office : {e}"), Level::Error);
+            progress("global", 0, "Échec");
+            return false;
+        }
+    };
+    log("Nettoyage des tâches planifiées Office…", Level::Info);
+    run("schtasks /delete /tn \"\\Microsoft\\Office\" /f");
+    let bits = if x86 { "32" } else { "64" };
     log(format!("Installation de {} Professional Plus ({bits} bits) via ODT…", o.name), Level::Info);
     log("Cela peut prendre 10 à 30 minutes selon la connexion.", Level::Info);
 
@@ -327,13 +372,13 @@ pub fn office_install(id: &str, x86: bool, key: &str, lang: &str) -> bool {
             }
         })
     };
-    let r = run_t(&format!("\"{}\" /configure \"{}\"", setup.display(), cfg.display()), 3600);
+    let r = run_t(&format!("cd /d \"{}\" & \"{}\" /configure \"{}\"", odt_dir.display(), setup.display(), cfg.display()), 3600);
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = watcher.join();
     if [0, 3010].contains(&r.code) {
         progress("global", 100, "Office installé");
         log(format!("{} Professional Plus installé avec succès.", o.name), Level::Success);
-        util::safe_rm(&odt_exe);
+        util::safe_rm(&setup);
         true
     } else {
         log(format!("{} — code retour : {}", o.name, r.code), Level::Warn);

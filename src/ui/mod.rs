@@ -595,7 +595,7 @@ impl App {
             ),
             0..=2 if id != "config" && self.sys.admin && self.sens.is_some_and(|s| s != PawnIo::Running) => self.ask(
                 "Pilote de capteurs absent",
-                "Le pilote PawnIO n’est pas installé sur ce PC : sans lui, la température du processeur ne peut pas être lue pendant les tests, ni les arrêter en cas de surchauffe.\n\nL’installer maintenant ? C’est un pilote signé et open source, téléchargé depuis son GitHub officiel. Suivez l’assistant : le diagnostic démarre ensuite automatiquement.",
+                "Le pilote PawnIO n’est pas installé sur ce PC : sans lui, la température du processeur ne peut pas être lue pendant les tests, ni les arrêter en cas de surchauffe.\n\nL’installer maintenant ? C’est un pilote signé et open source, téléchargé depuis son GitHub officiel. Le diagnostic démarre ensuite automatiquement.",
                 "Installer puis lancer",
                 "Continuer sans",
                 Act::DiagFlow(3, true),
@@ -669,7 +669,7 @@ impl App {
         if ask {
             self.ask(
                 "Pilote de capteurs PawnIO",
-                "RGA Tools va télécharger l’installeur officiel de PawnIO (GitHub, pilote signé et open source) et le lancer.\n\nSuivez l’assistant : la température du processeur apparaît dès la fin de l’installation.",
+                "RGA Tools va télécharger PawnIO depuis son GitHub officiel (pilote signé et open source) et l’installer, sans autre étape.\n\nLa température du processeur apparaît dès la fin de l’installation.",
                 "Télécharger et installer",
                 "Annuler",
                 Act::InstallPawnIo,

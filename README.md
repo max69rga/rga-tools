@@ -139,7 +139,7 @@ Pour tester un build sans rien publier : onglet **Actions → Build & Release �
 Les températures sont lues par **LibreHardwareMonitorLib** (v0.9.6, licence MPL-2.0), embarquée dans l'exe depuis `vendor/lhm` et extraite au lancement dans `%LOCALAPPDATA%\RGA Tools\lhm`.
 
 - Carte graphique : sans prérequis (NVIDIA, AMD, Intel).
-- Processeur, VRM : droits administrateur (toujours le cas avec les exe) **et** pilote **PawnIO** installé sur le PC. RGA Tools affiche son statut et propose son installeur officiel dans **Paramètres**.
+- Processeur, VRM : droits administrateur (toujours le cas avec les exe) **et** pilote **PawnIO** installé sur le PC. Le setup le propose (coché par défaut ; `/PAWNIO` en installation silencieuse) et **Paramètres** affiche son statut et l'installe en un clic. Il est téléchargé depuis son GitHub officiel et contrôlé (SHA-256).
 
 ## Antivirus
 

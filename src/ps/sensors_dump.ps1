@@ -10,7 +10,7 @@ $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity
 try { $dg = Get-CimInstance -Namespace root/Microsoft/Windows/DeviceGuard Win32_DeviceGuard -ErrorAction Stop; "VBS : $($dg.VirtualizationBasedSecurityStatus) · services : $($dg.SecurityServicesRunning -join ',')" } catch {}
 T 'PawnIO'
 (sc.exe query PawnIO) -join [Environment]::NewLine
-Get-ItemProperty 'HKLM:SOFTWAREMicrosoftWindowsCurrentVersionUninstall*','HKLM:SOFTWAREWOW6432NodeMicrosoftWindowsCurrentVersionUninstall*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*PawnIO*' } | ForEach-Object { "Installé : $($_.DisplayName) $($_.DisplayVersion)" }
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*PawnIO*' } | ForEach-Object { "Installé : $($_.DisplayName) $($_.DisplayVersion)" }
 T 'Zones thermiques ACPI'
 Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) : $([math]::Round($_.HighPrecisionTemperature/10 - 273.15,1)) °C" }
 Get-CimInstance -Namespace root/wmi MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | ForEach-Object { "$($_.InstanceName) : $([math]::Round($_.CurrentTemperature/10 - 273.15,1)) °C" }
