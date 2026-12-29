@@ -61,6 +61,7 @@ fn main() {
         selftest(args.get(i + 1).map(String::as_str).unwrap_or("all"), args.get(i + 2).cloned());
         return;
     }
+    updater::finish_update(&args);
     if !single_instance() {
         return;
     }
@@ -164,6 +165,14 @@ fn selftest(what: &str, out: Option<String>) {
             Ok(s) => println!("[office] {} | {}\n{}", s.setup.display(), s.cfg.display(), std::fs::read_to_string(&s.cfg).unwrap_or_default()),
             Err(e) => println!("[office] erreur : {e}"),
         }
+    }
+    if let Some(new) = what.strip_prefix("swap:") {
+        // À lancer depuis une copie de l'exe : se remplace par le fichier donné, le relance puis se ferme.
+        let me = std::env::current_exe().unwrap();
+        println!("[swap] {:?}", updater::replace_exe(std::path::Path::new(new), &me));
+        println!("[swap] relance : {}", util::spawn_detached(&me, &[updater::AFTER_UPDATE, &std::process::id().to_string()]));
+        util::sleep_ms(4000);
+        println!("[swap] fermeture");
     }
     if what == "pawnio" {
         // Téléchargement et contrôle seulement : rien n'est installé.

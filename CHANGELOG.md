@@ -2,6 +2,11 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [4.2.1] — 2026-12-29
+
+### Corrigé
+- **Mise à jour de la version portable** : des fenêtres « timeout /t 1 /nobreak » s'ouvraient en boucle et la mise à jour échouait. L'exe est maintenant remplacé directement par l'application, sans script ni fenêtre, et l'ancienne version est conservée en cas d'échec. Depuis une version portable 4.0.0 à 4.2.0, téléchargez cette version à la main une dernière fois.
+
 ## [4.2.0] — 2026-12-29
 
 ### Ajouté
